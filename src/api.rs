@@ -1,6 +1,6 @@
 //! AutoDL API 客户端 —— 与 Python server.py 的会话/重登录逻辑一致
 use crate::state::{Ctx, NOTIFY_TX};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64};
 use base64::Engine;
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
@@ -10,28 +10,109 @@ use ureq::Agent;
 
 pub const HOST: &str = "https://www.autodl.com";
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Config {
     pub account: String,
     pub password: String,
 }
 
-pub fn load_config(base: &std::path::Path) -> Option<Config> {
-    let text = std::fs::read_to_string(base.join("config.json")).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    Some(Config {
-        account: v.get("account")?.as_str()?.to_string(),
-        password: v.get("password")?.as_str()?.to_string(),
-    })
+fn dpapi(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+    use std::ptr::{null, null_mut};
+    use winapi::um::{
+        dpapi::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN},
+        winbase::LocalFree,
+        wincrypt::DATA_BLOB,
+    };
+    let mut src = DATA_BLOB {
+        cbData: input
+            .len()
+            .try_into()
+            .map_err(|_| "DPAPI input too large")?,
+        pbData: input.as_ptr().cast_mut(),
+    };
+    let mut dst = DATA_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+    // DPAPI reads src synchronously. Its output belongs to LocalAlloc, never Rust.
+    unsafe {
+        let ok = if protect {
+            CryptProtectData(
+                &mut src,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut dst,
+            )
+        } else {
+            CryptUnprotectData(
+                &mut src,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut dst,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if dst.pbData.is_null() {
+            return Err("DPAPI returned no data".into());
+        }
+        let bytes = std::slice::from_raw_parts(dst.pbData, dst.cbData as usize).to_vec();
+        LocalFree(dst.pbData.cast());
+        Ok(bytes)
+    }
+}
+
+pub fn load_config(base: &std::path::Path) -> Result<Option<Config>, String> {
+    let text = match std::fs::read_to_string(base.join("config.json")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut v: Value = serde_json::from_str(&text).map_err(|_| "Invalid config.json")?;
+    let account = v["account"].as_str().ok_or("Missing account")?.to_owned();
+    let password = match v.get("password_dpapi") {
+        Some(cipher) => {
+            let encrypted = STANDARD
+                .decode(cipher.as_str().ok_or("Invalid password_dpapi")?)
+                .map_err(|_| "Invalid password_dpapi")?;
+            String::from_utf8(dpapi(&encrypted, false)?).map_err(|_| "Invalid password encoding")?
+        }
+        None => v["password"].as_str().ok_or("Missing password")?.to_owned(),
+    };
+    if v.get("password").is_some() {
+        v.as_object_mut().unwrap().remove("password");
+        write_config(base, v, &password)?;
+    }
+    Ok(Some(Config { account, password }))
 }
 
 pub fn save_config(base: &std::path::Path, account: &str, password: &str) -> Result<(), String> {
-    let v = json!({"account": account, "password": password});
-    std::fs::write(
-        base.join("config.json"),
-        serde_json::to_string_pretty(&v).unwrap(),
-    )
-    .map_err(|e| e.to_string())
+    write_config(base, json!({"account": account}), password)
+}
+
+fn write_config(base: &std::path::Path, mut v: Value, password: &str) -> Result<(), String> {
+    use std::io::Write;
+    v["password_dpapi"] = json!(STANDARD.encode(dpapi(password.as_bytes(), true)?));
+    let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+    let mut nonce = [0; 12];
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    let tmp = base.join(format!("config.{}.json", B64.encode(nonce)));
+    let mut file = std::fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
+    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    drop(file);
+    written
+        .and_then(|_| std::fs::rename(&tmp, base.join("config.json")))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(tmp);
+            e.to_string()
+        })
 }
 
 pub fn sha1_hex(s: &str) -> String {
@@ -56,6 +137,7 @@ pub struct Sess {
 pub struct Sessions {
     pub sub: Mutex<Option<Sess>>, // 子账号 token(sub_name claim)
     cred_override: Mutex<Option<Config>>,
+    generation: AtomicU64,
 }
 
 // ureq 的 Request 不能脱离 URL 复用 headers, 直接写两个小助手:
@@ -149,6 +231,7 @@ impl Sessions {
         Sessions {
             sub: Mutex::new(None),
             cred_override: Mutex::new(None),
+            generation: AtomicU64::new(0),
         }
     }
 
@@ -156,12 +239,30 @@ impl Sessions {
         *self.sub.lock().unwrap() = None;
     }
 
-    pub fn set_credentials(&self, account: &str, password: &str) {
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub fn set_credentials(&self, ctx: &Ctx, account: &str, password: &str) {
+        let mut sub = self.sub.lock().unwrap();
+        let mut st = ctx.state.lock().unwrap();
+        *sub = None;
         *self.cred_override.lock().unwrap() = Some(Config {
             account: account.to_string(),
             password: password.to_string(),
         });
-        *self.sub.lock().unwrap() = None;
+        crate::loops::pw_cred().lock().unwrap().clear();
+        crate::ssh::clear_all_known_hosts();
+        st["account"] = json!(account);
+        st["instances"] = json!([]);
+        st["private_images"] = json!([]);
+        st["private_image_usage"] = json!({});
+        st["wallet"] = json!({});
+        st["sub_wallet"] = json!({});
+        st["identity"] = json!({});
+        st["api_msg"] = json!("");
+        st["api_ok"] = json!(false);
+        self.generation.fetch_add(1, Ordering::Release);
     }
 
     pub fn effective_cfg(&self, cfg: &Config) -> Config {
@@ -219,11 +320,11 @@ impl Sessions {
     }
 
     fn get_sub(&self, cfg: &Config) -> Result<Sess, String> {
+        let mut g = self.sub.lock().unwrap();
         let eff = self.effective_cfg(cfg);
         if eff.account.trim().is_empty() || eff.password.is_empty() {
             return Err("尚未登录 AutoDL 子账号，请点击右上角登录".into());
         }
-        let mut g = self.sub.lock().unwrap();
         if g.is_none() {
             *g = Some(Self::build_sub(&eff)?);
         }
@@ -501,13 +602,30 @@ impl Default for CreateOrderReq {
 impl CreateOrderReq {
     pub fn from_task_and_machine(t: &Value, machine_id: &str, gpu_num: i64) -> Self {
         let expand_gb = t["expand_data_disk_gb"].as_i64().unwrap_or(0).max(0);
-        let priv_uuid = t["private_image_uuid"].as_str().unwrap_or("").trim().to_string();
-        let rep_uuid = t["reproduction_uuid"].as_str().unwrap_or("").trim().to_string();
-        let cg_app_uuid = t["cg_application_uuid"].as_str().unwrap_or("").trim().to_string();
-        let base_uuid = if !priv_uuid.is_empty() || !rep_uuid.is_empty() || !cg_app_uuid.is_empty() {
+        let priv_uuid = t["private_image_uuid"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let rep_uuid = t["reproduction_uuid"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let cg_app_uuid = t["cg_application_uuid"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let base_uuid = if !priv_uuid.is_empty() || !rep_uuid.is_empty() || !cg_app_uuid.is_empty()
+        {
             String::new()
         } else {
-            t["base_image_uuid"].as_str().unwrap_or("").trim().to_string()
+            t["base_image_uuid"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string()
         };
         let cg_info = if t["cg_application_info"].is_object() {
             t["cg_application_info"].clone()
@@ -589,8 +707,16 @@ pub fn create_order_once(
     if status >= 500 || status == 408 {
         return Err(format!("HTTP {}，需核账", status));
     }
-    let code = d.get("code").and_then(|c| c.as_str()).unwrap_or("").to_string();
-    let msg = d.get("msg").and_then(|m| m.as_str()).unwrap_or("").to_string();
+    let code = d
+        .get("code")
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    let msg = d
+        .get("msg")
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .to_string();
     ctx.event(
         "rent",
         &format!(
@@ -636,6 +762,45 @@ pub fn create_payg(
         ..Default::default()
     };
     create_order_once(ctx, sess, cfg, &req)
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_roundtrip_and_migration() {
+        let dir = std::env::temp_dir().join(format!("guard-config-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let password = "synthetic-密码-🌍";
+        std::fs::write(
+            &path,
+            json!({"account":"demo","password":password,"extra":42}).to_string(),
+        )
+        .unwrap();
+        let migrated = load_config(&dir).unwrap().unwrap();
+        assert_eq!(migrated.password, password);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let config: Value = serde_json::from_str(&raw).unwrap();
+        assert!(!raw.contains(password));
+        assert!(config.get("password").is_none());
+        assert!(config["password_dpapi"].is_string());
+        assert_eq!(config["extra"], 42);
+        assert_eq!(load_config(&dir).unwrap().unwrap().password, password);
+        save_config(&dir, "second", "next").unwrap();
+        let saved = load_config(&dir).unwrap().unwrap();
+        assert_eq!(saved.account, "second");
+        assert_eq!(saved.password, "next");
+        std::fs::write(
+            &path,
+            r#"{"account":"demo","password_dpapi":"AAAA","password":"fallback"}"#,
+        )
+        .unwrap();
+        assert!(load_config(&dir).is_err());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }
 
 #[cfg(test)]

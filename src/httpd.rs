@@ -6,18 +6,116 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Instant;
+use subtle::ConstantTimeEq;
 use tiny_http::{Header, Response, Server};
 
+const MAX_BODY: usize = 1024 * 1024;
+
+struct HttpGuard {
+    port: u16,
+    session: String,
+    automation: Option<String>,
+}
+
+fn header<'a>(headers: &'a [Header], name: &'static str) -> Result<Option<&'a str>, u16> {
+    let mut matches = headers.iter().filter(|h| h.field.equiv(name));
+    let first = matches.next().map(|h| h.value.as_str().trim());
+    if matches.next().is_some() {
+        return Err(400);
+    }
+    Ok(first)
+}
+
+impl HttpGuard {
+    fn new(port: u16, automation: Option<String>) -> Self {
+        let mut bytes = [0u8; 32];
+        getrandom::getrandom(&mut bytes).expect("OS random generator unavailable");
+        Self {
+            port,
+            session: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            automation: automation
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+        }
+    }
+
+    fn accepts(&self, token: &str) -> bool {
+        let matches = |expected: &str| bool::from(expected.as_bytes().ct_eq(token.as_bytes()));
+        matches(&self.session) || self.automation.as_deref().is_some_and(matches)
+    }
+
+    fn check(&self, method: &str, path: &str, headers: &[Header]) -> Result<(), u16> {
+        let host = header(headers, "Host")?.unwrap_or_default();
+        let origin = header(headers, "Origin")?;
+        let local = ["127.0.0.1", "localhost"];
+        if !local.iter().any(|h| {
+            host.eq_ignore_ascii_case(h) || host.eq_ignore_ascii_case(&format!("{h}:{}", self.port))
+        }) || origin.is_some_and(|o| {
+            !local.iter().any(|h| {
+                o.eq_ignore_ascii_case(&format!("http://{h}:{}", self.port))
+                    || (self.port == 80 && o.eq_ignore_ascii_case(&format!("http://{h}")))
+            })
+        }) || header(headers, "Sec-Fetch-Site")?
+            .is_some_and(|s| s.eq_ignore_ascii_case("cross-site"))
+        {
+            return Err(403);
+        }
+        if path.starts_with("/api/") {
+            let token = header(headers, "X-Guard-Token")?;
+            let bearer = header(headers, "Authorization")?
+                .and_then(|v| v.split_once(' '))
+                .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+                .map(|(_, value)| value.trim());
+            if !token.is_some_and(|v| self.accepts(v)) && !bearer.is_some_and(|v| self.accepts(v)) {
+                return Err(401);
+            }
+        }
+        if method == "POST"
+            && !header(headers, "Content-Type")?.is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .eq_ignore_ascii_case("application/json")
+            })
+        {
+            return Err(415);
+        }
+        Ok(())
+    }
+
+    fn html(&self) -> String {
+        include_str!("../assets/index.html").replace("__GUARD_TOKEN__", &self.session)
+    }
+}
+
+fn read_body(reader: impl Read) -> Result<Vec<u8>, u16> {
+    let mut body = Vec::new();
+    reader
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+        .map_err(|_| 400u16)?;
+    if body.len() > MAX_BODY {
+        return Err(413);
+    }
+    Ok(body)
+}
+
 pub fn serve(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>, port: u16) {
+    let guard = Arc::new(HttpGuard::new(
+        port,
+        std::env::var("AUTODL_GUARD_API_TOKEN").ok(),
+    ));
     let server = match Server::http(format!("127.0.0.1:{}", port)) {
         Ok(s) => Arc::new(s),
         Err(e) => {
-            crate::winui::message_box(&format!("8765 端口绑定失败: {}\n可能已有实例在运行。", e));
+            crate::winui::message_box(&format!("{port} 端口绑定失败: {}\n可能已有实例在运行。", e));
             std::process::exit(1);
         }
     };
     let mut workers = Vec::new();
     for _ in 0..8 {
+        let guard = guard.clone();
         let server = server.clone();
         let ctx = ctx.clone();
         let sess = sess.clone();
@@ -27,7 +125,7 @@ pub fn serve(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>, port: u16) {
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            handle(&ctx, &sess, &cfg, req);
+            handle(&ctx, &sess, &cfg, &guard, req);
         }));
     }
     for w in workers {
@@ -46,6 +144,10 @@ fn send(req: tiny_http::Request, code: u16, body: Vec<u8>, ctype: &str) {
     if let Ok(h) = Header::from_bytes(&b"Cache-Control"[..], &b"no-store, must-revalidate"[..]) {
         resp = resp.with_header(h);
     }
+    resp = resp
+        .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap())
+        .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap())
+        .with_header(Header::from_bytes("Referrer-Policy", "no-referrer").unwrap());
     let _ = req.respond(resp);
 }
 
@@ -80,18 +182,44 @@ fn str_field(body: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn handle(ctx: &Arc<Ctx>, sess: &Arc<Sessions>, cfg: &Arc<Config>, mut req: tiny_http::Request) {
+fn handle(
+    ctx: &Arc<Ctx>,
+    sess: &Arc<Sessions>,
+    cfg: &Arc<Config>,
+    guard: &HttpGuard,
+    mut req: tiny_http::Request,
+) {
     let method = req.method().to_string();
     let url = req.url().split('?').next().unwrap_or("").to_string();
-    let mut body = Vec::new();
-    let _ = req.as_reader().read_to_end(&mut body);
+    let body = match guard.check(&method, &url, req.headers()).and_then(|()| {
+        if req.body_length().is_some_and(|n| n > MAX_BODY) {
+            return Err(413);
+        }
+        read_body(req.as_reader())
+    }) {
+        Ok(body) => body,
+        Err(status) => {
+            let code = match status {
+                401 => "Unauthorized",
+                403 => "Forbidden",
+                413 => "PayloadTooLarge",
+                415 => "UnsupportedMediaType",
+                _ => "BadRequest",
+            };
+            return send(
+                req,
+                status,
+                json!({"code": code}).to_string().into_bytes(),
+                "application/json",
+            );
+        }
+    };
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
 
     match (method.as_str(), url.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => {
             // 界面 HTML 编译期嵌入, exe 自包含
-            let html = include_str!("../assets/index.html");
-            send(req, 200, html.as_bytes().to_vec(), "text/html");
+            send(req, 200, guard.html().into_bytes(), "text/html");
         }
         ("GET", "/api/endpoints") => send_json(req, api_endpoints_catalog()),
         ("GET", "/api/metrics") => send_json(req, api::metrics()),
@@ -255,7 +383,13 @@ fn handle(ctx: &Arc<Ctx>, sess: &Arc<Sessions>, cfg: &Arc<Config>, mut req: tiny
             let msg = d.get("msg").and_then(|m| m.as_str()).unwrap_or("");
             ctx.event(
                 "power",
-                &format!("release {}({}) -> {} {}", alias, short_uuid(&uuid), code, msg),
+                &format!(
+                    "release {}({}) -> {} {}",
+                    alias,
+                    short_uuid(&uuid),
+                    code,
+                    msg
+                ),
             );
             loops::wake_refresher();
             send_json(req, d);
@@ -323,13 +457,16 @@ fn handle(ctx: &Arc<Ctx>, sess: &Arc<Sessions>, cfg: &Arc<Config>, mut req: tiny
         ("POST", "/api/instance/change_image") => {
             api_instance_change_image(ctx, sess, cfg, req, &body)
         }
-        ("POST", "/api/instance/save_image") => {
-            api_instance_save_image(ctx, sess, cfg, req, &body)
-        }
+        ("POST", "/api/instance/save_image") => api_instance_save_image(ctx, sess, cfg, req, &body),
         ("POST", "/api/instance/clone") => api_instance_clone(ctx, sess, cfg, req, &body),
         ("POST", "/api/instance/protocol") => api_instance_protocol(ctx, sess, cfg, req, &body),
 
         // ==================== SSH 实例管理 & 内置终端 ====================
+        ("POST", "/api/instance/web_urls") => {
+            let uuid = str_field(&body, "uuid");
+            let result = instance_web_urls(&uuid);
+            send_json(req, result);
+        }
         ("POST", "/api/instance/ssh_cred") => api_instance_ssh_cred(req, &body),
         ("POST", "/api/instance/ssh_terminal") => api_instance_ssh_terminal(ctx, req, &body),
         ("POST", "/api/instance/ssh_exec") => api_instance_ssh_exec(ctx, req, &body),
@@ -353,8 +490,12 @@ fn handle(ctx: &Arc<Ctx>, sess: &Arc<Sessions>, cfg: &Arc<Config>, mut req: tiny
             Ok(v) => send_json(req, v),
             Err(e) => send_json(req, json!({"code": "NetworkError", "msg": e})),
         },
-        ("POST", "/api/image/private/rename") => api_private_image_rename(ctx, sess, cfg, req, &body),
-        ("POST", "/api/image/private/delete") => api_private_image_delete(ctx, sess, cfg, req, &body),
+        ("POST", "/api/image/private/rename") => {
+            api_private_image_rename(ctx, sess, cfg, req, &body)
+        }
+        ("POST", "/api/image/private/delete") => {
+            api_private_image_delete(ctx, sess, cfg, req, &body)
+        }
         ("POST", "/api/image/cg/search") => {
             let q = str_field(&body, "query");
             match loops::cg_images_search(ctx, sess, cfg, &q) {
@@ -407,7 +548,9 @@ fn api_settings(ctx: &Arc<Ctx>, req: tiny_http::Request, body: &Value) {
             if let Some(cat) = st["gpu_catalog"].as_array_mut() {
                 for g in names {
                     if !cat.iter().any(|x| x["name"].as_str() == Some(g.as_str())) {
-                        cat.push(json!({"name": g, "group": "other", "vram_gb": 0, "ref_price": 0.0}));
+                        cat.push(
+                            json!({"name": g, "group": "other", "vram_gb": 0, "ref_price": 0.0}),
+                        );
                     }
                 }
             }
@@ -564,14 +707,10 @@ fn api_rent(
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
     let cg_app_uuid = str_field(body, "cg_application_uuid");
-    let cg_app_info = body
-        .get("cg_application_info")
-        .cloned()
-        .unwrap_or_else(|| {
-            json!({"image_name": "", "current_version_id": 0, "current_version": "", "image_id": 0})
-        });
-    if base_img.is_empty() && priv_img.is_empty() && rep_uuid.is_empty() && cg_app_uuid.is_empty()
-    {
+    let cg_app_info = body.get("cg_application_info").cloned().unwrap_or_else(
+        || json!({"image_name": "", "current_version_id": 0, "current_version": "", "image_id": 0}),
+    );
+    if base_img.is_empty() && priv_img.is_empty() && rep_uuid.is_empty() && cg_app_uuid.is_empty() {
         send_json(
             req,
             json!({"code": "BadRequest", "msg": "请选择基础镜像、私有镜像或社区镜像"}),
@@ -660,7 +799,10 @@ fn api_rent(
     }
 }
 
-pub(crate) fn parse_new_task_gpus(body: &Value, has_machine: bool) -> Result<Vec<String>, &'static str> {
+pub(crate) fn parse_new_task_gpus(
+    body: &Value,
+    has_machine: bool,
+) -> Result<Vec<String>, &'static str> {
     let mut gpus: Vec<String> = Vec::new();
     if let Some(arr) = body.get("gpus").and_then(|v| v.as_array()) {
         for item in arr {
@@ -733,14 +875,10 @@ fn api_grab_new(ctx: &Arc<Ctx>, req: tiny_http::Request, body: &Value) {
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
     let cg_app_uuid = str_field(body, "cg_application_uuid");
-    let cg_app_info = body
-        .get("cg_application_info")
-        .cloned()
-        .unwrap_or_else(|| {
-            json!({"image_name": "", "current_version_id": 0, "current_version": "", "image_id": 0})
-        });
-    if base_img.is_empty() && priv_img.is_empty() && rep_uuid.is_empty() && cg_app_uuid.is_empty()
-    {
+    let cg_app_info = body.get("cg_application_info").cloned().unwrap_or_else(
+        || json!({"image_name": "", "current_version_id": 0, "current_version": "", "image_id": 0}),
+    );
+    if base_img.is_empty() && priv_img.is_empty() && rep_uuid.is_empty() && cg_app_uuid.is_empty() {
         send_json(
             req,
             json!({"code": "BadRequest", "msg": "请选择基础镜像、私有镜像或社区镜像"}),
@@ -944,6 +1082,9 @@ fn api_instance_recreate(
             Some(&json!({"instance_uuid": uuid})),
         )
         .unwrap_or_else(|e| json!({"code": "NetworkError", "msg": e}));
+    if d["code"] == "Success" {
+        forget_instance_key(&uuid);
+    }
     ctx.event(
         "power",
         &format!(
@@ -988,7 +1129,10 @@ fn api_instance_rename(
     if d["code"].as_str() == Some("Success") {
         let mut st = ctx.state.lock().unwrap();
         if let Some(arr) = st["instances"].as_array_mut() {
-            if let Some(inst) = arr.iter_mut().find(|x| x["uuid"].as_str() == Some(uuid.as_str())) {
+            if let Some(inst) = arr
+                .iter_mut()
+                .find(|x| x["uuid"].as_str() == Some(uuid.as_str()))
+            {
                 inst["name"] = json!(name);
             }
         }
@@ -1204,8 +1348,10 @@ fn api_instance_disk(
         if d["code"].as_str() == Some("Success") {
             let max_exp_gb = d["data"]["max_expand_size"].as_i64().unwrap_or(0) / api::BYTES_PER_GB;
             let max_shr_gb = d["data"]["max_shrink_size"].as_i64().unwrap_or(0) / api::BYTES_PER_GB;
-            let daily_yuan =
-                d["data"]["data_disk_deal_daily_price"].as_f64().unwrap_or(0.0) / 1000.0;
+            let daily_yuan = d["data"]["data_disk_deal_daily_price"]
+                .as_f64()
+                .unwrap_or(0.0)
+                / 1000.0;
             let deal_yuan = d["data"]["deal_price"].as_f64().unwrap_or(0.0) / 1000.0;
             d["summary"] = json!({
                 "cur_expand_gb": cur_expand_bytes / api::BYTES_PER_GB,
@@ -1339,6 +1485,9 @@ fn api_instance_reset(
             Some(&json!({"instance_uuid": uuid})),
         )
         .unwrap_or_else(|e| json!({"code": "NetworkError", "msg": e}));
+    if d["code"] == "Success" {
+        forget_instance_key(&uuid);
+    }
     ctx.event(
         "power",
         &format!(
@@ -1405,6 +1554,9 @@ fn api_instance_change_image(
             Some(&json!({"instance_uuid": uuid})),
         )
         .unwrap_or_else(|e| json!({"code": "NetworkError", "msg": e}));
+    if d2["code"] == "Success" {
+        forget_instance_key(&uuid);
+    }
     ctx.event(
         "power",
         &format!(
@@ -1472,7 +1624,10 @@ fn api_instance_clone(
 ) {
     let uuid = str_field(body, "uuid");
     if !valid_uuid_param(&uuid) {
-        send_json(req, json!({"code": "BadRequest", "msg": "无效的源实例 uuid"}));
+        send_json(
+            req,
+            json!({"code": "BadRequest", "msg": "无效的源实例 uuid"}),
+        );
         return;
     }
     let snap = match sess.sub_api(
@@ -1699,6 +1854,27 @@ fn api_instance_protocol(
 
 // ==================== SSH 实例凭证 / 本地终端直连 / 内置快捷执行 / 密码修改 ====================
 
+fn instance_web_urls(uuid: &str) -> Value {
+    if !valid_uuid_param(uuid) {
+        return json!({"code": "BadRequest", "msg": "无效的 uuid"});
+    }
+    let vault = loops::pw_cred().lock().unwrap();
+    match vault.get(uuid) {
+        Some(c) => json!({"code": "Success", "data": {
+            "jupyter_url": c["jupyter_url"], "autopanel_url": c["autopanel_url"],
+        }}),
+        None => json!({"code": "NotReady", "msg": "请先刷新实例列表"}),
+    }
+}
+
+fn forget_instance_key(uuid: &str) {
+    if let Some(c) = loops::pw_cred().lock().unwrap().get(uuid) {
+        if let Ok((host, port)) = ssh_address(c) {
+            crate::ssh::clear_known_host(&host, port);
+        }
+    }
+}
+
 struct SshCred {
     host: String,
     port: u16,
@@ -1715,13 +1891,26 @@ fn resolve_ssh_cred(uuid: &str) -> Result<SshCred, &'static str> {
         .get(uuid)
         .cloned()
         .ok_or("未找到该实例的 SSH 凭证（请确认实例已开机且刷新成功）")?;
+    let (host, port) = ssh_address(&c)?;
+    let pass = c["root_password"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("暂无可用 SSH 密码")?
+        .to_owned();
+    Ok(SshCred {
+        host,
+        port,
+        password: pass,
+    })
+}
+
+fn ssh_address(c: &Value) -> Result<(String, u16), &'static str> {
     let host = c["proxy_host"].as_str().unwrap_or("").trim().to_string();
-    let pass = c["root_password"].as_str().unwrap_or("").to_string();
     let port_u64 = c["ssh_port"]
         .as_u64()
         .or_else(|| c["ssh_port"].as_str().and_then(|s| s.trim().parse().ok()))
         .unwrap_or(0);
-    if host.is_empty() || pass.is_empty() || !(1..=65535).contains(&port_u64) {
+    if host.is_empty() || !(1..=65535).contains(&port_u64) {
         return Err("实例当前处于关机或初始化状态，暂无可用 SSH 地址与密码");
     }
     if !host
@@ -1730,11 +1919,7 @@ fn resolve_ssh_cred(uuid: &str) -> Result<SshCred, &'static str> {
     {
         return Err("SSH 主机名格式异常");
     }
-    Ok(SshCred {
-        host,
-        port: port_u64 as u16,
-        password: pass,
-    })
+    Ok((host, port_u64 as u16))
 }
 
 fn api_instance_ssh_cred(req: tiny_http::Request, body: &Value) {
@@ -1743,11 +1928,11 @@ fn api_instance_ssh_cred(req: tiny_http::Request, body: &Value) {
         Ok(c) => {
             let ssh_cmd = format!("ssh -p {} root@{}", c.port, c.host);
             let tunnel_6006 = format!(
-                "ssh -CNg -L 6006:127.0.0.1:6006 root@{} -p {}",
+                "ssh -CN -L 127.0.0.1:6006:127.0.0.1:6006 root@{} -p {}",
                 c.host, c.port
             );
             let tunnel_6008 = format!(
-                "ssh -CNg -L 6008:127.0.0.1:6008 root@{} -p {}",
+                "ssh -CN -L 127.0.0.1:6008:127.0.0.1:6008 root@{} -p {}",
                 c.host, c.port
             );
             send_json(
@@ -1780,23 +1965,25 @@ fn api_instance_ssh_terminal(ctx: &Arc<Ctx>, req: tiny_http::Request, body: &Val
         }
     };
     let alias = instance_alias(ctx, &uuid);
-    let ps_script = format!(
-        "Write-Host '=== AutoDL SSH 直连: {} ({}) ===' -ForegroundColor Cyan; \
-         Write-Host '提示: root 密码已自动复制到剪贴板，出现 password: 时直接右键粘贴回车即可登录。' -ForegroundColor Yellow; \
-         ssh -o StrictHostKeyChecking=accept-new -p {} root@{}",
-        alias.replace('\'', ""),
-        short_uuid(&uuid),
-        cred.port,
-        cred.host
-    );
-
-    // 优先尝试 Windows Terminal (wt.exe), 不可用则回退系统原生 PowerShell 控制台窗口
+    let port = cred.port.to_string();
+    let target = format!("root@{}", cred.host);
     let launched = std::process::Command::new("wt.exe")
-        .args(["powershell.exe", "-NoExit", "-Command", &ps_script])
+        .args(["ssh.exe", "-p", &port, &target])
+        .env_remove("AUTODL_GUARD_API_TOKEN")
         .spawn()
         .or_else(|_| {
-            std::process::Command::new("powershell.exe")
-                .args(["-NoExit", "-Command", &ps_script])
+            std::process::Command::new("cmd.exe")
+                .args([
+                    "/d",
+                    "/c",
+                    "start",
+                    "AutoDL SSH",
+                    "ssh.exe",
+                    "-p",
+                    &port,
+                    &target,
+                ])
+                .env_remove("AUTODL_GUARD_API_TOKEN")
                 .spawn()
         });
 
@@ -1816,7 +2003,6 @@ fn api_instance_ssh_terminal(ctx: &Arc<Ctx>, req: tiny_http::Request, body: &Val
                     "data": {
                         "host": cred.host,
                         "port": cred.port,
-                        "password": cred.password,
                         "ssh_command": format!("ssh -p {} root@{}", cred.port, cred.host),
                     }
                 }),
@@ -1839,7 +2025,10 @@ fn api_instance_ssh_exec(ctx: &Arc<Ctx>, req: tiny_http::Request, body: &Value) 
         .trim()
         .to_string();
     if cmd.is_empty() {
-        send_json(req, json!({"code": "BadRequest", "msg": "请输入要执行的命令"}));
+        send_json(
+            req,
+            json!({"code": "BadRequest", "msg": "请输入要执行的命令"}),
+        );
         return;
     }
     let cred = match resolve_ssh_cred(&uuid) {
@@ -1909,7 +2098,11 @@ fn api_instance_ssh_pwd(
         &format!(
             "修改实例 {} SSH 登录密码({}) -> {}",
             short_uuid(&uuid),
-            if new_pwd.is_empty() { "平台随机生成" } else { "自定义" },
+            if new_pwd.is_empty() {
+                "平台随机生成"
+            } else {
+                "自定义"
+            },
             d["code"].as_str().unwrap_or("")
         ),
     );
@@ -1974,7 +2167,14 @@ fn api_private_image_delete(
             Some(&json!({"image_id": id})),
         )
         .unwrap_or_else(|e| json!({"code": "NetworkError", "msg": e}));
-    ctx.event("info", &format!("删除私有镜像 #{} -> {}", id, d["code"].as_str().unwrap_or("")));
+    ctx.event(
+        "info",
+        &format!(
+            "删除私有镜像 #{} -> {}",
+            id,
+            d["code"].as_str().unwrap_or("")
+        ),
+    );
     let _ = loops::private_images_once(ctx, sess, cfg);
     send_json(req, d);
 }
@@ -2023,12 +2223,14 @@ fn api_endpoints_catalog() -> Value {
     json!({
         "code": "Success",
         "service": "AutoDLGuardRust Local REST API",
-        "version": "1.2.0",
+        "version": env!("CARGO_PKG_VERSION"),
         "base_url": format!("http://127.0.0.1:{}", port()),
         "endpoints": [
             {"method": "GET",  "path": "/api/state",                  "desc": "获取全局状态快照(实例/市场/抢卡任务/镜像/钱包/守护状态/事件日志)"},
             {"method": "GET",  "path": "/api/metrics",                "desc": "获取进程 PID、内存占用与累计 API 字节流量指标"},
             {"method": "GET",  "path": "/api/endpoints",              "desc": "获取本机开放 REST API 接口目录与参数说明"},
+            {"method": "GET",  "path": "/api/test_notify",            "desc": "触发本地测试通知"},
+            {"method": "POST", "path": "/api/instance/web_urls",     "desc": "按需读取 JupyterLab 与 AutoPanel 登录链接 {uuid}"},
             {"method": "POST", "path": "/api/login",                  "desc": "切换或重新登录子账号 {account, password}"},
             {"method": "POST", "path": "/api/settings",               "desc": "更新关机守护参数与自定义卡型 {guard_enabled, idle_minutes, watch_interval, busy_gpu_util, busy_gpu_mem, custom_gpus}"},
             {"method": "POST", "path": "/api/scan",                   "desc": "按需扫描算力市场 {specs:[], regions:[], charge_type:'payg'|'daily'|'weekly'|'monthly', min_idle_gpu:1, mount_net_disk:false}"},
@@ -2059,7 +2261,7 @@ fn api_endpoints_catalog() -> Value {
             {"method": "POST", "path": "/api/instance/clone",         "desc": "同区克隆关机实例 {uuid, dst_machine_id?, gpu_num?, charge_type?, expand_data_disk_gb?, copy_data_disk?, instance_name?}"},
             {"method": "POST", "path": "/api/instance/protocol",      "desc": "关机实例修改 6006/6008 端口协议 {uuid, protocol_6006:'http'|'tcp', protocol_6008:'http'|'tcp'}"},
             {"method": "POST", "path": "/api/instance/ssh_cred",      "desc": "读取实例 SSH 登录指令、root 密码与 6006/6008 隧道转发命令 {uuid}"},
-            {"method": "POST", "path": "/api/instance/ssh_terminal",  "desc": "一键拉起本机 Windows Terminal / PowerShell 直连实例 SSH {uuid}"},
+            {"method": "POST", "path": "/api/instance/ssh_terminal",  "desc": "一键拉起本机 ssh.exe 直连实例 {uuid}"},
             {"method": "POST", "path": "/api/instance/ssh_exec",      "desc": "通过内置 russh 客户端在实例内执行 Shell 命令并返回输出 {uuid, cmd, timeout_secs?}"},
             {"method": "POST", "path": "/api/instance/ssh_pwd",       "desc": "修改或随机重置实例 SSH 密码 {uuid, new_pwd:''|'CustomPwd...'}"},
             {"method": "POST", "path": "/api/images/refresh",         "desc": "同步平台地区目录、基础镜像、私有镜像与社区热门镜像"},
@@ -2112,11 +2314,19 @@ fn api_login(
         );
         return;
     }
-    if let Err(ex) = api::save_config(&ctx.base, &acct, &pw) {
-        ctx.log(&format!("save config error: {}", ex));
+    // Serialize disk and in-memory changes from concurrent login requests.
+    static LOGIN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    {
+        let _login = LOGIN.lock().unwrap();
+        if let Err(ex) = api::save_config(&ctx.base, &acct, &pw) {
+            ctx.log(&format!("save config error: {}", ex));
+            return send_json(
+                req,
+                json!({"error":"无法加密或保存 config.json，请检查目录写入权限"}),
+            );
+        }
+        sess.set_credentials(ctx, &acct, &pw);
     }
-    sess.set_credentials(&acct, &pw);
-    ctx.state.lock().unwrap()["account"] = json!(acct);
     // 立即同步新子账号钱包、地区权限、实例列表与镜像目录
     loops::sync_regions_and_permissions(ctx, sess, cfg);
     let _ = loops::wallet_once(ctx, sess, cfg);
@@ -2129,7 +2339,7 @@ fn api_login(
         std::thread::spawn(move || loops::images_once(&c2, &s2, &g2));
     }
     loops::wake_refresher();
-    ctx.event("login", &format!("切换登录子账号: {}", acct));
+    ctx.event("login", "已切换登录子账号");
     send_json(req, json!({"code": "Success"}));
 }
 
@@ -2184,6 +2394,94 @@ pub fn port() -> u16 {
 #[cfg(test)]
 mod httpd_tests {
     use super::*;
+
+    fn h(name: &str, value: &str) -> Header {
+        Header::from_bytes(name, value).unwrap()
+    }
+
+    #[test]
+    fn host_and_browser_guards_also_protect_html() {
+        let guard = HttpGuard::new(9321, None);
+        let check = |headers: &[Header]| guard.check("GET", "/", headers);
+        for host in ["127.0.0.1", "127.0.0.1:9321", "localhost", "localhost:9321"] {
+            assert_eq!(check(&[h("host", host)]), Ok(()));
+        }
+        assert_eq!(check(&[]), Err(403));
+        for host in ["localhost:8765", "localhost.example.com", "0.0.0.0"] {
+            assert_eq!(check(&[h("Host", host)]), Err(403));
+        }
+        let host = h("Host", "localhost:9321");
+        assert_eq!(check(&[host.clone(), host.clone()]), Err(400));
+        for origin in [
+            "null",
+            "https://localhost:9321",
+            "http://127.0.0.1:80",
+            "http://example.com",
+        ] {
+            assert_eq!(check(&[host.clone(), h("Origin", origin)]), Err(403));
+        }
+        for origin in ["http://localhost:9321", "http://127.0.0.1:9321"] {
+            assert_eq!(check(&[host.clone(), h("Origin", origin)]), Ok(()));
+        }
+        assert_eq!(check(&[host, h("Sec-Fetch-Site", "cross-site")]), Err(403));
+    }
+
+    #[test]
+    fn guard_requires_session_or_automation_token_and_json_posts() {
+        let guard = HttpGuard::new(8765, Some("automation-secret".into()));
+        assert_eq!(guard.session.len(), 64);
+        assert!(guard.session.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(guard.session, HttpGuard::new(8765, None).session);
+        let html = guard.html();
+        assert!(html.contains(&format!(
+            r#"<meta name="guard-token" content="{}">"#,
+            guard.session
+        )));
+        assert!(!html.contains("automation-secret"));
+        assert!(!HttpGuard::new(8765, Some(" ".into())).accepts(""));
+        let host = h("Host", "127.0.0.1:8765");
+        let get = |headers: &[Header]| guard.check("GET", "/api/state", headers);
+        assert_eq!(get(std::slice::from_ref(&host)), Err(401));
+        assert_eq!(get(&[host.clone(), h("X-Guard-Token", "bad")]), Err(401));
+        assert_eq!(
+            get(&[host.clone(), h("Authorization", "Basic automation-secret")]),
+            Err(401)
+        );
+        for token in [guard.session.as_str(), "automation-secret"] {
+            assert_eq!(get(&[host.clone(), h("X-Guard-Token", token)]), Ok(()));
+            assert_eq!(
+                get(&[host.clone(), h("Authorization", &format!("Bearer {token}"))]),
+                Ok(())
+            );
+        }
+        let mut headers = vec![host, h("X-Guard-Token", &guard.session)];
+        let post = |headers: &[Header]| guard.check("POST", "/api/instance/web_urls", headers);
+        assert_eq!(post(&headers), Err(415));
+        headers.push(h("Content-Type", "text/plain"));
+        assert_eq!(post(&headers), Err(415));
+        headers[2] = h("Content-Type", "application/json; charset=utf-8");
+        assert_eq!(post(&headers), Ok(()));
+    }
+
+    #[test]
+    fn body_limit_reads_only_one_extra_byte() {
+        let data = vec![0; MAX_BODY + 100];
+        assert_eq!(read_body(&data[..MAX_BODY]).unwrap().len(), MAX_BODY);
+        let mut stream = &data[..];
+        assert_eq!(read_body(&mut stream), Err(413));
+        assert_eq!(stream.len(), 99);
+    }
+
+    #[test]
+    fn terminal_arguments_require_a_valid_host_and_port() {
+        assert!(
+            ssh_address(&json!({"proxy_host":"ssh-demo.example.com","ssh_port":"2222"})).is_ok()
+        );
+        for host in ["host & echo", "ssh demo", "host;cmd", "a@host", "a%var%"] {
+            assert!(ssh_address(&json!({"proxy_host":host,"ssh_port":22})).is_err());
+        }
+        assert!(ssh_address(&json!({"proxy_host":"host","ssh_port":65536})).is_err());
+    }
 
     #[test]
     fn grab_new_rejects_empty_or_any_gpu_without_defaulting_to_4090() {

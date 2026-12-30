@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<meta name="guard-token" content="__GUARD_TOKEN__">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoDL 算力控制台 & 智能守护台</title>
@@ -1057,7 +1058,7 @@
               <span class="st-badge waiting" id="apiBaseUrlBadge">http://127.0.0.1:8765</span>
             </div>
             <div class="muted" style="margin-top:2px">
-              所有算力市场、抢卡、实例电源、SSH 终端执行、在线硬盘扩缩容及通用子账号透传 (`POST /api/autodl/call`) 均已标准化暴露，可供 Python / Shell / 外部自动化直接调用。
+              外部调用请在启动前设置 AUTODL_GUARD_API_TOKEN，并通过 X-Guard-Token 请求头传入。调试结果默认隐藏密码与登录链接。
             </div>
           </div>
           <div style="display:flex;gap:8px">
@@ -1066,7 +1067,7 @@
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start">
+        <div style="display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;align-items:start">
           <div style="max-height:310px;overflow-y:auto;border:1px solid var(--border);border-radius:8px">
             <table>
               <thead>
@@ -1086,11 +1087,11 @@
                 <option value="GET">GET</option>
                 <option value="POST" selected>POST</option>
               </select>
-              <input type="text" id="dbgPath" value="/api/endpoints" style="flex:1;font-family:Consolas,monospace">
+              <input type="text" id="dbgPath" value="/api/endpoints" style="flex:1;min-width:0;font-family:Consolas,monospace">
               <button class="primary sm" onclick="runApiDebug()">发送请求</button>
             </div>
             <textarea id="dbgBody" rows="4" style="width:100%;font-family:Consolas,monospace;font-size:11.8px;margin-bottom:7px" placeholder='JSON 请求体，如 {"method":"GET","path":"/api/v1/wallet/balance"}'>{}</textarea>
-            <pre id="dbgOut" style="background:#0f172a;color:#a7f3d0;padding:8px 10px;border-radius:6px;max-height:155px;overflow:auto;font:11.5px/1.45 Consolas,monospace">点击左侧任意接口「填入」或直接点「发送请求」查看 JSON 响应</pre>
+            <pre id="dbgOut" style="background:#0f172a;color:#a7f3d0;padding:8px 10px;border-radius:6px;max-height:155px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11.5px/1.45 Consolas,monospace">点击左侧任意接口「填入」或直接点「发送请求」查看 JSON 响应</pre>
           </div>
         </div>
       </div>
@@ -1334,8 +1335,20 @@ const ui = {
   logFilter: "all",
 };
 
+const guardToken = document.querySelector('meta[name="guard-token"]').content;
+
+function apiFetch(path, options = {}) {
+  const url = new URL(path, location.origin);
+  if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) {
+    throw new Error("仅支持本机 /api/ 接口");
+  }
+  const headers = new Headers(options.headers);
+  headers.set("X-Guard-Token", guardToken);
+  return fetch(url, {...options, headers, mode: "same-origin", redirect: "error"});
+}
+
 async function post(path, body) {
-  const r = await fetch(path, {
+  const r = await apiFetch(path, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(body || {})
@@ -2277,6 +2290,25 @@ async function releaseInst(uuid) {
 }
 
 /* ==================== SSH 实例功能：复制密码 / 隧道 / 拉起本地终端 / 内置 Web SSH 终端 ==================== */
+function webButton(instance, service, label) {
+  const enabled = instance.status === "running" && instance["has_" + service];
+  return `<button class="xs" ${enabled ? "" : "disabled"} data-uuid="${esc(instance.uuid || '')}"
+    onclick="openWebService(this.dataset.uuid, '${service}')">${label}</button>`;
+}
+
+async function openWebService(uuid, service) {
+  try {
+    const result = await post("/api/instance/web_urls", {uuid});
+    const url = result.data?.[service + "_url"];
+    if (!url || !["http:", "https:"].includes(new URL(url).protocol)) {
+      return toast(result.msg || "服务暂不可用，请刷新实例列表");
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  } catch {
+    toast("打开服务失败，请刷新实例列表后重试");
+  }
+}
+
 async function copySshPassword(uuid) {
   const d = await post("/api/instance/ssh_cred", {uuid});
   if (d.code === "Success" && d.data && d.data.password) {
@@ -2298,10 +2330,7 @@ async function copySshTunnel(uuid) {
 async function launchLocalSshTerminal(uuid) {
   const d = await post("/api/instance/ssh_terminal", {uuid});
   if (d.code === "Success" && d.data) {
-    if (d.data.password) {
-      try { await navigator.clipboard.writeText(d.data.password); } catch (_) {}
-    }
-    toast("🖥 已启动本地终端连接 SSH，且 root 密码已自动复制到剪贴板（右键粘贴即可登录）！", 5500);
+    toast("🖥 已启动 SSH 终端。如需密码，请点击「🔑 密码」复制。", 5500);
   } else {
     toast("拉起终端失败: " + (d.msg || d.code), 5000);
   }
@@ -2474,8 +2503,8 @@ async function openInstanceDetailModal(uuid) {
       <dt>镜像环境</dt><dd>${esc(it.image_name || s.base_image_uuid || s.private_image_uuid || s.reproduction_uuid || '-')}</dd>
       <dt>本地数据盘</dt><dd>50GB 免费 (/root/autodl-tmp)${expGb > 0 ? ` + 付费扩容 ${expGb}GB` : ''}</dd>
       <dt>SSH 登录地址</dt><dd><code>${esc(it.ssh_command || '-')}</code></dd>
-      <dt>JupyterLab</dt><dd>${it.jupyter_url ? `<a href="${esc(it.jupyter_url)}" target="_blank">${esc(it.jupyter_url)}</a>` : '开机后可用'}</dd>
-      <dt>AutoPanel</dt><dd>${it.autopanel_url ? `<a href="${esc(it.autopanel_url)}" target="_blank">${esc(it.autopanel_url)}</a>` : '开机后可用'}</dd>
+      <dt>JupyterLab</dt><dd>${webButton(it, "jupyter", "打开 JupyterLab")}</dd>
+      <dt>AutoPanel</dt><dd>${webButton(it, "autopanel", "打开 AutoPanel")}</dd>
       <dt>6006 自定义服务</dt><dd>${esc(it.service_6006_url || '未开启/开机后可用')}</dd>
       <dt>6008 自定义服务</dt><dd>${esc(it.service_6008_url || '未开启/开机后可用')}</dd>
       <dt>创建时间</dt><dd>${esc(it.created_at || '-')}</dd>
@@ -2760,7 +2789,7 @@ function showOpsSshPwd() {
     <div style="font-weight:700;margin-bottom:6px">🔑 修改实例 SSH root 登录密码</div>
     <div class="muted" style="margin-bottom:8px">留空点击「随机重置」由平台生成安全随机密码；自定义密码须 ≥12 位且包含大写字母与特殊字符（不含 "&'();&lt;&gt;\`|$）。</div>
     <div style="display:flex;gap:8px;align-items:center">
-      <input type="text" id="opsNewSshPwd" placeholder="留空则由平台随机生成新密码" style="flex:1">
+      <input type="password" autocomplete="new-password" id="opsNewSshPwd" placeholder="留空则由平台随机生成新密码" style="flex:1">
       <button class="primary" onclick="submitOpsSshPwd()">确认更新密码</button>
     </div>`;
 }
@@ -2966,12 +2995,12 @@ function renderInstances() {
           <div class="tool-row">
             <button class="xs" ${!x.ssh_command ? 'disabled' : ''} onclick="copyText('${esc(x.ssh_command)}','SSH 登录指令')" title="${esc(x.ssh_command || '开机后生成')}">📋 复制SSH</button>
             <button class="xs" ${!x.has_ssh_pwd ? 'disabled' : ''} onclick="copySshPassword('${esc(x.uuid)}')">🔑 密码</button>
-            <button class="xs primary" ${!isRun ? 'disabled' : ''} onclick="launchLocalSshTerminal('${esc(x.uuid)}')" title="自动复制密码并拉起本地 Windows Terminal / PowerShell 直连">🖥 本地终端</button>
+            <button class="xs primary" ${!isRun ? 'disabled' : ''} onclick="launchLocalSshTerminal('${esc(x.uuid)}')" title="使用本地 ssh.exe 直连，密码需手动复制">🖥 本地终端</button>
             <button class="xs success-outline" ${!isRun ? 'disabled' : ''} onclick="openSshTerm('${esc(x.uuid)}')" title="在应用内置窗口中快捷执行 nvidia-smi / df -h 等命令">⌨️ 内置终端</button>
           </div>
           <div class="tool-row">
-            <button class="xs" ${!(isRun && x.jupyter_url) ? 'disabled' : ''} onclick="window.open('${esc(x.jupyter_url)}','_blank')">JupyterLab</button>
-            <button class="xs" ${!(isRun && x.autopanel_url) ? 'disabled' : ''} onclick="window.open('${esc(x.autopanel_url)}','_blank')">AutoPanel</button>
+            ${webButton(x, "jupyter", "JupyterLab")}
+            ${webButton(x, "autopanel", "AutoPanel")}
             ${(isRun && x.service_6006_url) ? `<button class="xs" onclick="window.open('${esc(x.service_6006_url)}','_blank')">6006服务</button>` : `<button class="xs" ${!isRun ? 'disabled' : ''} onclick="copySshTunnel('${esc(x.uuid)}')" title="复制本地 6006 端口 SSH 隧道转发命令">6006隧道</button>`}
             <button class="xs" ${!isRun ? 'disabled' : ''} onclick="openMonitorModal('${esc(x.uuid)}')">📊 监控</button>
           </div>
@@ -3269,7 +3298,7 @@ function renderImagesTab() {
 /* ==================== 开放 REST API 接口目录 & 在线调试台 ==================== */
 async function loadApiCatalog(showToast) {
   try {
-    const r = await fetch("/api/endpoints");
+    const r = await apiFetch("/api/endpoints");
     apiCatalog = await r.json();
     if (apiCatalog.base_url) $("apiBaseUrlBadge").textContent = apiCatalog.base_url;
     renderApiCatalog();
@@ -3282,6 +3311,7 @@ async function loadApiCatalog(showToast) {
 const apiSampleBodies = {
   "/api/scan": {specs: [], regions: [], charge_type: "payg", min_idle_gpu: 1, mount_net_disk: false},
   "/api/grab/new": {gpus: ["RTX 3090"], regions: ["all"], gpu_num: 1, expand_data_disk_gb: 50, base_image_uuid: "base-image-xxx", guard: true},
+  "/api/instance/web_urls": {uuid: "替换为运行中实例uuid"},
   "/api/instance/ssh_exec": {uuid: "替换为运行中实例uuid", cmd: "nvidia-smi && df -h", timeout_secs: 20},
   "/api/instance/disk_preview": {uuid: "替换为实例uuid", opt_type: "expand", change_gb: 50},
   "/api/autodl/call": {method: "GET", path: "/api/v1/wallet/balance"},
@@ -3307,6 +3337,11 @@ function fillApiDebugger(method, path) {
   $("dbgBody").value = method === "GET" ? "" : JSON.stringify(sample, null, 2);
 }
 
+function maskDebugField(key, value) {
+  return /^(password|password_dpapi|new_pwd|root_password|jupyter_url|autopanel_url|jupyter_token|token|ticket|authorization)$/i.test(key)
+    ? "********" : value;
+}
+
 async function runApiDebug() {
   const method = $("dbgMethod").value;
   const path = $("dbgPath").value.trim();
@@ -3318,9 +3353,9 @@ async function runApiDebug() {
       opts.headers = {"Content-Type": "application/json"};
       opts.body = $("dbgBody").value.trim() || "{}";
     }
-    const r = await fetch(path, opts);
+    const r = await apiFetch(path, opts);
     const j = await r.json();
-    out.textContent = JSON.stringify(j, null, 2);
+    out.textContent = JSON.stringify(j, maskDebugField, 2);
   } catch (e) {
     out.textContent = "请求异常: " + e;
   }
@@ -3332,8 +3367,8 @@ function copyCurlExample() {
   const p = $("dbgPath").value.trim();
   const b = $("dbgBody").value.trim();
   const cmd = m === "GET"
-    ? `curl "${base}${p}"`
-    : `curl -X POST "${base}${p}" -H "Content-Type: application/json" -d '${b || "{}"}'`;
+    ? `curl "${base}${p}" -H "X-Guard-Token: $AUTODL_GUARD_API_TOKEN"`
+    : `curl -X POST "${base}${p}" -H "X-Guard-Token: $AUTODL_GUARD_API_TOKEN" -H "Content-Type: application/json" -d '${b || "{}"}'`;
   copyText(cmd, "cURL 调用示例");
 }
 
@@ -3377,7 +3412,7 @@ async function saveGuardSettings() {
 }
 
 async function testNotify() {
-  await fetch("/api/test_notify");
+  await apiFetch("/api/test_notify");
   toast("已拉起左下角 Win32 原生提醒弹窗（点弹窗右上角 × 关闭）");
 }
 
@@ -3391,7 +3426,7 @@ $("acctBtn").addEventListener("click", () => {
   $("acctMsg").textContent = "";
   $("acctMask").classList.add("show");
 });
-function closeAcct() { $("acctMask").classList.remove("show"); }
+function closeAcct() { $("acctPw").value = ""; $("acctMask").classList.remove("show"); }
 
 async function submitLogin() {
   const acct = $("acctInput").value.trim();
@@ -3475,7 +3510,7 @@ function renderTopAndMetrics() {
     $("cfgGpuMem").value = st.settings.busy_gpu_mem ?? 1000;
     if (!st.account) {
       $("acctMsg").style.color = "var(--primary)";
-      $("acctMsg").textContent = "欢迎使用！首次启动请输入您的 AutoDL 子账号与密码，验证后自动保存到本地 config.json。";
+      $("acctMsg").textContent = "欢迎使用！首次启动请输入您的 AutoDL 子账号与密码，验证后使用 Windows DPAPI 加密密码并保存到本地 config.json。";
       $("acctMask").classList.add("show");
     }
   }
@@ -3484,8 +3519,8 @@ function renderTopAndMetrics() {
 async function load() {
   try {
     const [sResp, mResp] = await Promise.all([
-      fetch("/api/state"),
-      fetch("/api/metrics").catch(() => null)
+      apiFetch("/api/state"),
+      apiFetch("/api/metrics").catch(() => null)
     ]);
     st = await sResp.json();
     if (mResp && mResp.ok) metrics = await mResp.json();

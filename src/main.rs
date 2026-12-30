@@ -13,7 +13,6 @@ mod ssh;
 mod state;
 mod winui;
 
-use api::Config;
 use serde_json::Value;
 use std::sync::{mpsc, Arc};
 
@@ -37,9 +36,14 @@ fn bootlog(line: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    bootlog(&format!("main enter, args={:?}", args));
+    let is_popup = args.get(1).is_some_and(|arg| arg == "--popup");
+    bootlog(&format!(
+        "main enter, argc={}, popup={}",
+        args.len(),
+        is_popup
+    ));
     // --popup 模式: 独立弹窗进程, 不初始化任何服务
-    if args.len() >= 2 && args[1] == "--popup" {
+    if is_popup {
         winui::run_popup(
             args.get(2).map(|s| s.as_str()).unwrap_or_default(),
             args.get(3).map(|s| s.as_str()).unwrap_or_default(),
@@ -60,10 +64,14 @@ fn main() {
     let base = state::base_dir();
     let ctx = Arc::new(state::Ctx::new(base.clone()));
     let sess = Arc::new(api::Sessions::new());
-    let cfg = Arc::new(api::load_config(&base).unwrap_or_else(|| Config {
-        account: String::new(),
-        password: String::new(),
-    }));
+    let config = match api::load_config(&base) {
+        Ok(config) => config,
+        Err(_) => {
+            winui::message_box("无法读取或加密 config.json。请检查目录写入权限和 Windows 用户身份，旧文件可能仍含明文密码。");
+            None
+        }
+    };
+    let cfg = Arc::new(config.unwrap_or_default());
     let test_mode = (std::env::var("AUTO_GUARD_TEST")
         .map(|v| v == "1")
         .unwrap_or(false))

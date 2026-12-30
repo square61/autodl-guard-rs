@@ -1,6 +1,6 @@
 [package]
 name = "autodl_guard"
-version = "1.0.0"
+version = "1.2.0"
 edition = "2021"
 
 [[bin]]
@@ -11,6 +11,8 @@ path = "src/main.rs"
 winresource = "0.1"
 
 [dependencies]
+getrandom = "0.2"
+subtle = "2"
 tiny_http = "0.12"
 ureq = { version = "2", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
@@ -19,6 +21,7 @@ sha1 = "0.10"
 base64 = "0.22"
 chrono = "0.4"
 winapi = { version = "0.3", features = [
+    "dpapi", "wincrypt",
     "winuser", "windef", "wingdi", "shellapi", "libloaderapi",
     "handleapi", "errhandlingapi", "basetsd", "winbase", "synchapi",
     "minwindef", "winnt", "processenv", "consoleapi", "psapi", "processthreadsapi",

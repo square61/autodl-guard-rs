@@ -1,9 +1,9 @@
 //! 后台线程: refresher / wallet / market / images / grabber / watchdog
-use crate::api::{self, Config, Sessions, HOST};
+use crate::api::{self, Config, Sessions};
 use crate::ssh;
 use crate::state::{now_hms, Ctx};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,8 +24,7 @@ fn s_of(v: &Value, key: &str) -> Value {
 static INSTANCE_REFRESH: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 static MARKET_THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 static MARKET_SCAN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static MANUAL_SCAN_BUSY: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static MANUAL_SCAN_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn wake_market() {
     if let Some(t) = MARKET_THREAD.get() {
@@ -76,162 +75,181 @@ fn acceptance_step(t: &mut Value, rows: &[Value]) -> Option<String> {
     }
 }
 
+fn instance_snapshot(rows: &[Value]) -> (Vec<Value>, HashMap<String, Value>) {
+    let mut credentials = HashMap::new();
+    let list: Vec<Value> = rows
+        .iter()
+        .map(|x| {
+            let jdom = x
+                .get("jupyter_domain")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let jtok = x
+                .get("jupyter_token")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let jport = x.get("jupyter_port").and_then(|v| v.as_i64()).unwrap_or(0);
+            let phost = x.get("proxy_host").and_then(|v| v.as_str()).unwrap_or("");
+            let inst_name = x.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let jurl = if !jtok.is_empty() {
+                if jport == 0 && !jdom.is_empty() {
+                    format!("https://{}/jupyter/?token={}&title={}", jdom, jtok, inst_name)
+                } else if jport > 0 && !phost.is_empty() {
+                    format!("http://{}:{}/jupyter/?token={}&title={}", phost, jport, jtok, inst_name)
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            let autopanel_url = if !jtok.is_empty() {
+                if jport == 0 && !jdom.is_empty() {
+                    format!("https://{}/?token={}", jdom, jtok)
+                } else if jport > 0 && !phost.is_empty() {
+                    format!("http://{}:{}/?token={}", phost, jport, jtok)
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            let s6006_port = x.get("service_6006_port").and_then(|v| v.as_i64()).unwrap_or(0);
+            let s6006_dom = x.get("service_6006_domain").and_then(|v| v.as_str()).unwrap_or("");
+            let s6006_url = if s6006_port == 0 && !s6006_dom.is_empty() {
+                format!("https://{}", s6006_dom)
+            } else if s6006_port > 0 && !phost.is_empty() {
+                format!("http://{}:{}", phost, s6006_port)
+            } else {
+                String::new()
+            };
+            let s6008_port = x.get("service_6008_port").and_then(|v| v.as_i64()).unwrap_or(0);
+            let s6008_dom = x.get("service_6008_domain").and_then(|v| v.as_str()).unwrap_or("");
+            let s6008_url = if s6008_port == 0 && !s6008_dom.is_empty() {
+                format!("https://{}", s6008_dom)
+            } else if s6008_port > 0 && !phost.is_empty() {
+                format!("http://{}:{}", phost, s6008_port)
+            } else {
+                String::new()
+            };
+            let mem_b = x
+                .get("mem_limit_in_byte")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let payg_p = x
+                .get("payg_price")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                / 1000.0;
+            let img_fw = x["image_info"]["framework_name"].as_str().unwrap_or("");
+            let img_ver = x["image_info"]["framework_version"].as_str().unwrap_or("");
+            let img_txt = if !img_fw.is_empty() {
+                format!("{} {}", img_fw, img_ver).trim().to_string()
+            } else {
+                x.get("image")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let root_rate = x.get("root_fs_used_rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let root_pct = ((root_rate * 100.0) * 100.0).round() / 100.0;
+            let dd_used = x["usage_info"]["data_disk_used_size"].as_f64().unwrap_or(0.0);
+            let dd_total = x["usage_info"]["data_disk_total_size"].as_f64().unwrap_or(0.0);
+            let dd_pct = if dd_total > 0.0 {
+                ((dd_used / dd_total * 100.0) * 100.0).round() / 100.0
+            } else {
+                0.0
+            };
+            let expand_bytes = x.get("expand_data_disk_size").and_then(|v| v.as_i64()).unwrap_or(0);
+            let expand_gb = expand_bytes / api::BYTES_PER_GB;
+            let expand_avail_gb = x
+                .get("disk_expand_available")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                / api::BYTES_PER_GB;
+            let stopped_at = if x["stopped_at"]["Valid"].as_bool() == Some(true) {
+                x["stopped_at"]["Time"].as_str().unwrap_or("").to_string()
+            } else {
+                String::new()
+            };
+            let expired_at = if x["expired_at"]["Valid"].as_bool() == Some(true) {
+                x["expired_at"]["Time"].as_str().unwrap_or("").to_string()
+            } else {
+                String::new()
+            };
+            let timed_shutdown_at = if x["timed_shutdown_at"]["Valid"].as_bool() == Some(true) {
+                x["timed_shutdown_at"]["Time"].as_str().unwrap_or("").to_string()
+            } else {
+                String::new()
+            };
+            let has_pwd = !x.get("root_password").and_then(|v| v.as_str()).unwrap_or("").is_empty();
+            if let Some(uuid) = x["uuid"].as_str().filter(|u| !u.is_empty()) {
+                credentials.insert(uuid.to_owned(), json!({
+                    "proxy_host": phost, "ssh_port": s_of(x, "ssh_port"),
+                    "root_password": x["root_password"].as_str().unwrap_or(""),
+                    "jupyter_url": jurl, "autopanel_url": autopanel_url,
+                }));
+            }
+            json!({
+                "uuid": s_of(x, "uuid"), "alias": s_of(x, "machine_alias"),
+                "machine_id": s_of(x, "machine_id"),
+                "name": s_of(x, "name"), "status": s_of(x, "status"),
+                "sub_status": s_of(x, "sub_status"),
+                "pull_image_progress": x.get("pull_image_progress").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                "gpu": s_of(x, "snapshot_gpu_alias_name"),
+                "req_gpu": s_of(x, "req_gpu_amount"),
+                "idle": s_of(x, "gpu_idle_num"), "all": s_of(x, "gpu_all_num"),
+                "region": s_of(x, "region_name"), "region_sign": s_of(x, "region_sign"),
+                "charge": s_of(x, "charge_type"),
+                "payg_price": payg_p,
+                "cpu_limit": s_of(x, "cpu_limit"),
+                "mem_gb": ((mem_b / 1073741824.0) * 10.0).round() / 10.0,
+                "cuda": s_of(x, "highest_cuda_version"),
+                "driver": s_of(x, "driver_version"),
+                "ssh_command": s_of(x, "ssh_command"),
+                "ssh_host": phost,
+                "ssh_port": s_of(x, "ssh_port"),
+                "has_ssh_pwd": has_pwd,
+                "has_jupyter": !jurl.is_empty(),
+                "has_autopanel": !autopanel_url.is_empty(),
+                "service_6006_url": s6006_url,
+                "service_6008_url": s6008_url,
+                "region_customer_port_visible": s_of(x, "region_customer_port_visible"),
+                "start_mode": s_of(x, "start_mode"),
+                "created_at": s_of(x, "created_at"),
+                "rent_deadline": s_of(x, "rent_deadline"),
+                "stopped_at": stopped_at,
+                "expired_at": expired_at,
+                "timed_shutdown_at": timed_shutdown_at,
+                "image_name": img_txt,
+                "private_image_uuid": s_of(x, "private_image_uuid"),
+                "reproduction_uuid": s_of(x, "reproduction_uuid"),
+                "reproduction_id": s_of(x, "reproduction_id"),
+                "root_fs_used_pct": root_pct,
+                "data_disk_used_gb": ((dd_used / 1073741824.0) * 100.0).round() / 100.0,
+                "data_disk_total_gb": ((dd_total / 1073741824.0) * 10.0).round() / 10.0,
+                "data_disk_used_pct": dd_pct,
+                "expand_data_disk_gb": expand_gb,
+                "disk_expand_available_gb": expand_avail_gb,
+                "disk_health_status": s_of(x, "disk_health_status"),
+            })
+        })
+        .collect();
+    (list, credentials)
+}
+
 pub fn refresher(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>, test_mode: bool) {
     let _ = INSTANCE_REFRESH.set(std::thread::current());
     loop {
+        let generation = sess.generation();
         match api::instances(&sess, &cfg) {
             Ok(rows) => {
+                let (list, credentials) = instance_snapshot(&rows);
                 let mut st = ctx.state.lock().unwrap();
-                let list: Vec<Value> = rows
-                    .iter()
-                    .map(|x| {
-                        let jdom = x
-                            .get("jupyter_domain")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let jtok = x
-                            .get("jupyter_token")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let jport = x.get("jupyter_port").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let phost = x.get("proxy_host").and_then(|v| v.as_str()).unwrap_or("");
-                        let inst_name = x.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                        let jurl = if !jtok.is_empty() {
-                            if jport == 0 && !jdom.is_empty() {
-                                format!("https://{}/jupyter/?token={}&title={}", jdom, jtok, inst_name)
-                            } else if jport > 0 && !phost.is_empty() {
-                                format!("http://{}:{}/jupyter/?token={}&title={}", phost, jport, jtok, inst_name)
-                            } else {
-                                String::new()
-                            }
-                        } else {
-                            String::new()
-                        };
-                        let autopanel_url = if !jtok.is_empty() {
-                            if jport == 0 && !jdom.is_empty() {
-                                format!("https://{}/?token={}", jdom, jtok)
-                            } else if jport > 0 && !phost.is_empty() {
-                                format!("http://{}:{}/?token={}", phost, jport, jtok)
-                            } else {
-                                String::new()
-                            }
-                        } else {
-                            String::new()
-                        };
-                        let s6006_port = x.get("service_6006_port").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let s6006_dom = x.get("service_6006_domain").and_then(|v| v.as_str()).unwrap_or("");
-                        let s6006_url = if s6006_port == 0 && !s6006_dom.is_empty() {
-                            format!("https://{}", s6006_dom)
-                        } else if s6006_port > 0 && !phost.is_empty() {
-                            format!("http://{}:{}", phost, s6006_port)
-                        } else {
-                            String::new()
-                        };
-                        let s6008_port = x.get("service_6008_port").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let s6008_dom = x.get("service_6008_domain").and_then(|v| v.as_str()).unwrap_or("");
-                        let s6008_url = if s6008_port == 0 && !s6008_dom.is_empty() {
-                            format!("https://{}", s6008_dom)
-                        } else if s6008_port > 0 && !phost.is_empty() {
-                            format!("http://{}:{}", phost, s6008_port)
-                        } else {
-                            String::new()
-                        };
-                        let mem_b = x
-                            .get("mem_limit_in_byte")
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(0.0);
-                        let payg_p = x
-                            .get("payg_price")
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(0.0)
-                            / 1000.0;
-                        let img_fw = x["image_info"]["framework_name"].as_str().unwrap_or("");
-                        let img_ver = x["image_info"]["framework_version"].as_str().unwrap_or("");
-                        let img_txt = if !img_fw.is_empty() {
-                            format!("{} {}", img_fw, img_ver).trim().to_string()
-                        } else {
-                            x.get("image")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .to_string()
-                        };
-                        let root_rate = x.get("root_fs_used_rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let root_pct = ((root_rate * 100.0) * 100.0).round() / 100.0;
-                        let dd_used = x["usage_info"]["data_disk_used_size"].as_f64().unwrap_or(0.0);
-                        let dd_total = x["usage_info"]["data_disk_total_size"].as_f64().unwrap_or(0.0);
-                        let dd_pct = if dd_total > 0.0 {
-                            ((dd_used / dd_total * 100.0) * 100.0).round() / 100.0
-                        } else {
-                            0.0
-                        };
-                        let expand_bytes = x.get("expand_data_disk_size").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let expand_gb = expand_bytes / api::BYTES_PER_GB;
-                        let expand_avail_gb = x
-                            .get("disk_expand_available")
-                            .and_then(|v| v.as_i64())
-                            .unwrap_or(0)
-                            / api::BYTES_PER_GB;
-                        let stopped_at = if x["stopped_at"]["Valid"].as_bool() == Some(true) {
-                            x["stopped_at"]["Time"].as_str().unwrap_or("").to_string()
-                        } else {
-                            String::new()
-                        };
-                        let expired_at = if x["expired_at"]["Valid"].as_bool() == Some(true) {
-                            x["expired_at"]["Time"].as_str().unwrap_or("").to_string()
-                        } else {
-                            String::new()
-                        };
-                        let timed_shutdown_at = if x["timed_shutdown_at"]["Valid"].as_bool() == Some(true) {
-                            x["timed_shutdown_at"]["Time"].as_str().unwrap_or("").to_string()
-                        } else {
-                            String::new()
-                        };
-                        let has_pwd = !x.get("root_password").and_then(|v| v.as_str()).unwrap_or("").is_empty();
-                        json!({
-                            "uuid": s_of(x, "uuid"), "alias": s_of(x, "machine_alias"),
-                            "machine_id": s_of(x, "machine_id"),
-                            "name": s_of(x, "name"), "status": s_of(x, "status"),
-                            "sub_status": s_of(x, "sub_status"),
-                            "pull_image_progress": x.get("pull_image_progress").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            "gpu": s_of(x, "snapshot_gpu_alias_name"),
-                            "req_gpu": s_of(x, "req_gpu_amount"),
-                            "idle": s_of(x, "gpu_idle_num"), "all": s_of(x, "gpu_all_num"),
-                            "region": s_of(x, "region_name"), "region_sign": s_of(x, "region_sign"),
-                            "charge": s_of(x, "charge_type"),
-                            "payg_price": payg_p,
-                            "cpu_limit": s_of(x, "cpu_limit"),
-                            "mem_gb": ((mem_b / 1073741824.0) * 10.0).round() / 10.0,
-                            "cuda": s_of(x, "highest_cuda_version"),
-                            "driver": s_of(x, "driver_version"),
-                            "ssh_command": s_of(x, "ssh_command"),
-                            "ssh_host": phost,
-                            "ssh_port": s_of(x, "ssh_port"),
-                            "has_ssh_pwd": has_pwd,
-                            "jupyter_url": jurl,
-                            "autopanel_url": autopanel_url,
-                            "service_6006_url": s6006_url,
-                            "service_6008_url": s6008_url,
-                            "region_customer_port_visible": s_of(x, "region_customer_port_visible"),
-                            "start_mode": s_of(x, "start_mode"),
-                            "created_at": s_of(x, "created_at"),
-                            "rent_deadline": s_of(x, "rent_deadline"),
-                            "stopped_at": stopped_at,
-                            "expired_at": expired_at,
-                            "timed_shutdown_at": timed_shutdown_at,
-                            "image_name": img_txt,
-                            "private_image_uuid": s_of(x, "private_image_uuid"),
-                            "reproduction_uuid": s_of(x, "reproduction_uuid"),
-                            "reproduction_id": s_of(x, "reproduction_id"),
-                            "root_fs_used_pct": root_pct,
-                            "data_disk_used_gb": ((dd_used / 1073741824.0) * 100.0).round() / 100.0,
-                            "data_disk_total_gb": ((dd_total / 1073741824.0) * 10.0).round() / 10.0,
-                            "data_disk_used_pct": dd_pct,
-                            "expand_data_disk_gb": expand_gb,
-                            "disk_expand_available_gb": expand_avail_gb,
-                            "disk_health_status": s_of(x, "disk_health_status"),
-                        })
-                    })
-                    .collect();
+                if sess.generation() != generation {
+                    continue;
+                }
+                // Replacing the vault also prunes every UUID missing from this refresh.
+                *pw_cred().lock().unwrap() = credentials;
                 // 超时后只复用只读实例刷新；同名同机也只是线索，不能据此确认扣费或重发。
                 for task in st["grab_tasks"]
                     .as_array_mut()
@@ -271,15 +289,6 @@ pub fn refresher(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>, test_mode
                             )
                             .or_insert_with(|| json!({}));
                     }
-                    // 凭证只存服务端内存(单独表), 不入库不下发
-                    pw_cred().lock().unwrap().insert(
-                        x.get("uuid")
-                            .and_then(|u| u.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        json!({"proxy_host": ph, "ssh_port": s_of(x, "ssh_port"),
-                               "root_password": rp}),
-                    );
                 }
                 st["api_ok"] = json!(true);
                 st["api_msg"] = json!("");
@@ -400,6 +409,9 @@ pub fn refresher(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>, test_mode
             }
             Err(ex) => {
                 let mut st = ctx.state.lock().unwrap();
+                if sess.generation() != generation {
+                    continue;
+                }
                 st["api_ok"] = json!(false);
                 st["api_msg"] = json!(ex.chars().take(120).collect::<String>());
                 drop(st);
@@ -439,6 +451,7 @@ pub fn wallet_loop(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>) {
 }
 
 pub fn wallet_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) -> Result<(), String> {
+    let generation = sess.generation();
     // 优先 /api/v1/wallet/balance: 同时返回子账号虚拟余额 assets 与主账号余额 primary_account_assets (单位: 厘)
     let w = match sess.sub_api(cfg, "/api/v1/wallet/balance", None) {
         Ok(v) if v.get("code").and_then(|c| c.as_str()) == Some("Success") => v,
@@ -457,6 +470,9 @@ pub fn wallet_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) -> Result<(), Strin
             .unwrap_or(0.0);
         let eff_acct = sess.effective_cfg(cfg).account;
         let mut st = ctx.state.lock().unwrap();
+        if sess.generation() != generation {
+            return Ok(());
+        }
         let username = cfg_username(&st, &eff_acct);
         st["account"] = json!(eff_acct);
         st["identity"] = json!({"sub_name": wd.get("sub_name"), "username": username,
@@ -522,11 +538,23 @@ const MARKET_PAGE_SIZE: i64 = 250;
 
 pub fn default_public_region_signs() -> Vec<String> {
     vec![
-        "west-B", "west-C", "west-D", "west-E",
-        "bj-B1", "bj-B2", "bj-B3",
-        "beijing-A", "beijing-B", "beijing-D", "beijing-E", "beijing-C",
-        "nm-B1", "nm-B2", "nm-A1",
-        "cq-A1", "foshan-A",
+        "west-B",
+        "west-C",
+        "west-D",
+        "west-E",
+        "bj-B1",
+        "bj-B2",
+        "bj-B3",
+        "beijing-A",
+        "beijing-B",
+        "beijing-D",
+        "beijing-E",
+        "beijing-C",
+        "nm-B1",
+        "nm-B2",
+        "nm-A1",
+        "cq-A1",
+        "foshan-A",
     ]
     .into_iter()
     .map(String::from)
@@ -600,6 +628,7 @@ pub(crate) fn market_body_with_regions(
 
 /// 同步官方地区目录并按当前登录子账号探测一次企业专区(如 west-X)访问权限
 pub fn sync_regions_and_permissions(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
+    let generation = sess.generation();
     let eff_acct = sess.effective_cfg(cfg).account;
     let need_region_sync = {
         let st = ctx.state.lock().unwrap();
@@ -610,6 +639,9 @@ pub fn sync_regions_and_permissions(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
             if rd.get("code").and_then(|c| c.as_str()) == Some("Success") {
                 if let Some(arr) = rd.get("data").and_then(|d| d.as_array()) {
                     let mut st = ctx.state.lock().unwrap();
+                    if generation != sess.generation() {
+                        return;
+                    }
                     if let Some(rcat) = st["regions_catalog"].as_array_mut() {
                         for r in arr {
                             let sign = r["region_sign"].as_str().unwrap_or("").trim();
@@ -648,13 +680,11 @@ pub fn sync_regions_and_permissions(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
     let (need_ent_probe, ent_sign) = {
         let st = ctx.state.lock().unwrap();
         let checked = st["enterprise_checked_acct"].as_str() == Some(eff_acct.as_str());
-        let first_ent = st["regions_catalog"]
-            .as_array()
-            .and_then(|a| {
-                a.iter()
-                    .find(|x| x["visible"].as_str() == Some("enterprise"))
-                    .and_then(|x| x["sign"].as_str().map(String::from))
-            });
+        let first_ent = st["regions_catalog"].as_array().and_then(|a| {
+            a.iter()
+                .find(|x| x["visible"].as_str() == Some("enterprise"))
+                .and_then(|x| x["sign"].as_str().map(String::from))
+        });
         (!checked, first_ent)
     };
     if need_ent_probe {
@@ -668,6 +698,9 @@ pub fn sync_regions_and_permissions(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
             if let Ok(r) = sess.sub_api(cfg, "/api/v1/user/machine/list", Some(&probe_body)) {
                 let allowed = r.get("code").and_then(|c| c.as_str()) == Some("Success");
                 let mut st = ctx.state.lock().unwrap();
+                if generation != sess.generation() {
+                    return;
+                }
                 st["enterprise_allowed"] = json!(allowed);
                 st["enterprise_checked_acct"] = json!(eff_acct);
                 if let Some(rcat) = st["regions_catalog"].as_array_mut() {
@@ -680,6 +713,9 @@ pub fn sync_regions_and_permissions(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
             }
         } else {
             let mut st = ctx.state.lock().unwrap();
+            if generation != sess.generation() {
+                return;
+            }
             st["enterprise_allowed"] = json!(false);
             st["enterprise_checked_acct"] = json!(eff_acct);
         }
@@ -1013,9 +1049,7 @@ pub fn market_scan_with_opts(
                             }
                         }
                         Err(e2) => {
-                            return Err(e2
-                                .trim_start_matches("PERMISSION_DENIED:")
-                                .to_string());
+                            return Err(e2.trim_start_matches("PERMISSION_DENIED:").to_string());
                         }
                     }
                 } else {
@@ -1103,17 +1137,25 @@ pub fn market_scan_with_opts(
             .get("mount_net_disk")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        let pay_daily = x.get("pay_daily").and_then(|v| v.as_bool()).unwrap_or(daily_price > 0.0);
-        let pay_weekly = x.get("pay_weekly").and_then(|v| v.as_bool()).unwrap_or(weekly_price > 0.0);
-        let pay_monthly = x.get("pay_monthly").and_then(|v| v.as_bool()).unwrap_or(monthly_price > 0.0);
+        let pay_daily = x
+            .get("pay_daily")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(daily_price > 0.0);
+        let pay_weekly = x
+            .get("pay_weekly")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(weekly_price > 0.0);
+        let pay_monthly = x
+            .get("pay_monthly")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(monthly_price > 0.0);
         let gname = x
             .get("gpu_name")
             .and_then(|g| g.as_str())
             .unwrap_or("")
             .to_string();
         let mem = x.get("mem_per_gpu").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let vram_gb = (x.get("gpu_memory").and_then(|v| v.as_f64()).unwrap_or(0.0)
-            / 1073741824.0)
+        let vram_gb = (x.get("gpu_memory").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1073741824.0)
             .round() as i64;
         let free_disk_gb = (x
             .get("max_instance_disk_size")
@@ -1199,7 +1241,13 @@ pub fn market_scan_with_opts(
     });
     ctx.last_scan_ts.store(now_secs(), Ordering::Relaxed);
     let mut st = ctx.state.lock().unwrap();
-    if pages.complete && (!is_manual || (specs.is_empty() && opts.regions.is_empty() && opts.charge_type == "payg" && !opts.mount_net_disk)) {
+    if pages.complete
+        && (!is_manual
+            || (specs.is_empty()
+                && opts.regions.is_empty()
+                && opts.charge_type == "payg"
+                && !opts.mount_net_disk))
+    {
         finish_complete_scan(&mut blocked, &observed);
     }
     let changed = blocked != before;
@@ -1208,7 +1256,10 @@ pub fn market_scan_with_opts(
     if let Some(cat) = st["gpu_catalog"].as_array_mut() {
         for (g, &mp) in &min_price_by_gpu {
             let vram = vram_by_gpu.get(g).copied().unwrap_or(0);
-            if let Some(item) = cat.iter_mut().find(|c| c["name"].as_str() == Some(g.as_str())) {
+            if let Some(item) = cat
+                .iter_mut()
+                .find(|c| c["name"].as_str() == Some(g.as_str()))
+            {
                 if mp > 0.0 {
                     item["ref_price"] = json!(mp);
                 }
@@ -1321,10 +1372,9 @@ pub fn images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
                         if gname.is_empty() {
                             continue;
                         }
-                        let vram_gb = (g["gpu_memory"].as_f64().unwrap_or(0.0) / 1073741824.0)
-                            .round() as i64;
-                        if let Some(ex) =
-                            cat.iter_mut().find(|c| c["name"].as_str() == Some(gname))
+                        let vram_gb =
+                            (g["gpu_memory"].as_f64().unwrap_or(0.0) / 1073741824.0).round() as i64;
+                        if let Some(ex) = cat.iter_mut().find(|c| c["name"].as_str() == Some(gname))
                         {
                             if vram_gb > 0 && ex["vram_gb"].as_i64().unwrap_or(0) == 0 {
                                 ex["vram_gb"] = json!(vram_gb);
@@ -1370,9 +1420,18 @@ pub fn images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
                             && x.get("cpu_arch").and_then(|v| v.as_str()) == Some("x86")
                     })
                     .map(|x| {
-                        let py = x.get("python_version").and_then(|v| v.as_str()).unwrap_or("");
-                        let fw = x.get("framework_name").and_then(|v| v.as_str()).unwrap_or("");
-                        let fv = x.get("framework_version").and_then(|v| v.as_str()).unwrap_or("");
+                        let py = x
+                            .get("python_version")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let fw = x
+                            .get("framework_name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let fv = x
+                            .get("framework_version")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
                         let cu = x.get("cuda_version").and_then(|v| v.as_str()).unwrap_or("");
                         let label = if !py.is_empty() {
                             format!("{} {} · Python {} · CUDA {}", fw, fv, py, cu)
@@ -1403,6 +1462,7 @@ pub fn images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) {
 }
 
 pub fn private_images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) -> Result<Value, String> {
+    let generation = sess.generation();
     let body = json!({
         "order_uuid": "",
         "date_from": "",
@@ -1421,7 +1481,8 @@ pub fn private_images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) -> Result<V
                 (corp.is_empty() || corp == "nvidia") && (arch.is_empty() || arch == "x86")
             })
             .map(|x| {
-                let size_gb = ((x["size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0).round() / 100.0;
+                let size_gb =
+                    ((x["size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0).round() / 100.0;
                 json!({
                     "id": x.get("id"),
                     "image_uuid": x.get("image_uuid").or_else(|| x.get("uuid")),
@@ -1443,15 +1504,26 @@ pub fn private_images_once(ctx: &Ctx, sess: &Sessions, cfg: &Config) -> Result<V
                 })
             })
             .collect();
-        ctx.state.lock().unwrap()["private_images"] = Value::Array(mapped);
+        let mut st = ctx.state.lock().unwrap();
+        if sess.generation() != generation {
+            return Err("账号已切换".into());
+        }
+        st["private_images"] = Value::Array(mapped);
     }
     if let Ok(u) = sess.sub_api(cfg, "/api/v1/image/private/usage", Some(&json!({}))) {
         if u.get("code").and_then(|c| c.as_str()) == Some("Success") {
             let ud = &u["data"];
-            let cur_gb = ((ud["current_usage"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0).round() / 100.0;
-            let free_gb = ((ud["free_size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0).round() / 100.0;
+            let cur_gb = ((ud["current_usage"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0)
+                .round()
+                / 100.0;
+            let free_gb =
+                ((ud["free_size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 100.0).round() / 100.0;
             let pay_gb = ((cur_gb - free_gb).max(0.0) * 100.0).round() / 100.0;
-            ctx.state.lock().unwrap()["private_image_usage"] = json!({
+            let mut st = ctx.state.lock().unwrap();
+            if sess.generation() != generation {
+                return Err("账号已切换".into());
+            }
+            st["private_image_usage"] = json!({
                 "current_gb": cur_gb,
                 "free_gb": free_gb,
                 "pay_gb": pay_gb,
@@ -1495,7 +1567,10 @@ pub fn cg_images_search(
     }
     let raw_arr = d
         .get("data")
-        .and_then(|v| v.as_array().or_else(|| v.get("list").and_then(|l| l.as_array())))
+        .and_then(|v| {
+            v.as_array()
+                .or_else(|| v.get("list").and_then(|l| l.as_array()))
+        })
         .cloned()
         .unwrap_or_default();
     let mut items: Vec<Value> = Vec::new();
@@ -1518,8 +1593,12 @@ pub fn cg_images_search(
         if full_uuid.is_empty() {
             continue;
         }
-        let id = x["image_id"].as_i64().or_else(|| x["id"].as_i64()).unwrap_or(0);
-        let size_gb = ((x["public_image_size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 10.0).round() / 10.0;
+        let id = x["image_id"]
+            .as_i64()
+            .or_else(|| x["id"].as_i64())
+            .unwrap_or(0);
+        let size_gb =
+            ((x["public_image_size"].as_f64().unwrap_or(0.0) / 1073741824.0) * 10.0).round() / 10.0;
         items.push(json!({
             "reproduction_uuid": full_uuid,
             "reproduction_id": id,
@@ -1660,8 +1739,8 @@ impl GrabFilter {
                 .regions
                 .contains(&c["region_sign"].as_str().unwrap_or("").to_string());
         let cgpu = c["gpu"].as_str().unwrap_or("");
-        let gpu_ok = !cgpu.is_empty()
-            && (self.is_all_gpus() || self.gpus.iter().any(|g| g == cgpu));
+        let gpu_ok =
+            !cgpu.is_empty() && (self.is_all_gpus() || self.gpus.iter().any(|g| g == cgpu));
         let price_ok = match self.max_price {
             Some(max_p) => c
                 .get("price_hour_per_gpu")
@@ -1789,12 +1868,7 @@ fn grab_round(ctx: &Ctx, sess: &Sessions, cfg: &Config, market: &[Value]) {
 
 /// 下单前复核: 动态列表排序会漂移, 机器可能不在原页。
 /// 按候选机所属卡型重新分页扫全列表, 直到累计行数达到平台报告总数; 全列表唯一出现且条件仍满足才算通过。
-fn fresh_sweep_find(
-    sess: &Sessions,
-    cfg: &Config,
-    cand: &Value,
-    filter: &GrabFilter,
-) -> bool {
+fn fresh_sweep_find(sess: &Sessions, cfg: &Config, cand: &Value, filter: &GrabFilter) -> bool {
     let mid = cand["machine_id"].clone();
     let verify_specs: Vec<String> = cand["gpu"]
         .as_str()
@@ -1856,8 +1930,7 @@ fn fresh_match(d: &Value, cand: &Value, filter: &GrabFilter) -> bool {
     let disk_ok = filter.expand_data_disk_gb <= 0
         || (x["max_data_disk_expand_size"].as_i64().unwrap_or(0) / api::BYTES_PER_GB)
             >= filter.expand_data_disk_gb;
-    let net_disk_ok =
-        !filter.mount_net_disk || x["mount_net_disk"].as_bool() == Some(true);
+    let net_disk_ok = !filter.mount_net_disk || x["mount_net_disk"].as_bool() == Some(true);
     let rent_mode_ok = rent_mode_allows(
         x["rent_mode"].as_str().unwrap_or(""),
         x["gpu_idle_num"].as_i64().unwrap_or(0),
@@ -1887,14 +1960,19 @@ fn process_snapshot(
     market: &[Value],
     mut submit: impl FnMut(&str, i64, &str, &str) -> Result<Value, String>,
 ) {
-    process_verified(ctx, market, |_, _| true, |req| {
-        submit(
-            &req.machine_id,
-            req.gpu_num,
-            &req.base_image_uuid,
-            &req.instance_name,
-        )
-    });
+    process_verified(
+        ctx,
+        market,
+        |_, _| true,
+        |req| {
+            submit(
+                &req.machine_id,
+                req.gpu_num,
+                &req.base_image_uuid,
+                &req.instance_name,
+            )
+        },
+    );
 }
 
 fn process_verified(
@@ -2151,6 +2229,39 @@ mod grab_tests {
     use super::*;
 
     #[test]
+    fn snapshot_separates_secrets_and_only_keeps_current_instances() {
+        let row = json!({"uuid":"demo-inst-1","root_password":"private-pass",
+            "jupyter_token":"private-token","jupyter_domain":"demo.example.com"});
+        let (list, vault) = instance_snapshot(&[row]);
+        let state = serde_json::to_string(&list).unwrap();
+        for secret in [
+            "private-pass",
+            "private-token",
+            "jupyter_url",
+            "autopanel_url",
+            "root_password",
+        ] {
+            assert!(!state.contains(secret));
+        }
+        assert_eq!(list[0]["has_jupyter"], true);
+        assert_eq!(list[0]["has_autopanel"], true);
+        let cred = &vault["demo-inst-1"];
+        assert_eq!(cred["root_password"], "private-pass");
+        assert!(cred["jupyter_url"]
+            .as_str()
+            .unwrap()
+            .contains("token=private-token"));
+        assert!(cred["autopanel_url"]
+            .as_str()
+            .unwrap()
+            .contains("token=private-token"));
+        let (list, vault) = instance_snapshot(&[json!({"uuid":"demo-inst-2"})]);
+        assert!(!vault.contains_key("demo-inst-1"));
+        assert_eq!(list[0]["has_jupyter"], false);
+        assert_eq!(list[0]["has_autopanel"], false);
+    }
+
+    #[test]
     fn market_956_rows_cross_old_limit() {
         let mut p = MarketPages::default();
         for i in 0..20 {
@@ -2198,7 +2309,9 @@ mod grab_tests {
     #[ignore = "仅在明确授权的真实子账号只读核对时执行"]
     fn two_readonly_market_rounds() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
-        let cfg = crate::api::load_config(&root).expect("需要已授权子账号");
+        let cfg = crate::api::load_config(&root)
+            .unwrap()
+            .expect("需要已授权子账号");
         let ctx = Ctx::new(
             std::env::temp_dir().join(format!("autodl-market-probe-{}", std::process::id())),
         );
@@ -2683,10 +2796,7 @@ pub fn watchdog(ctx: Arc<Ctx>, sess: Arc<Sessions>, cfg: Arc<Config>) {
                 }
             };
             let now = now_secs();
-            let mut off = false;
-            let mut first_task = false;
-            let mut confirm_started = false;
-            let mut fails = 0i64;
+            let (off, first_task, confirm_started, fails);
             {
                 let mut st = ctx.state.lock().unwrap();
                 let Some(w) = watch_obj(&mut st).get_mut(uuid) else {

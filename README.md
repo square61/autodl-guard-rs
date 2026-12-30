@@ -1,160 +1,250 @@
-# AutoDL 算力守护台 (Rust 版)
+<div align="center">
 
-<p align="center">
-  <strong>轻量级 Windows 原生 AutoDL 桌面控制台 · 多卡并行抢机 · SSH 直连与内置终端 · 在线硬盘扩缩容 · 智能空闲自动关机</strong>
-</p>
+# AutoDL Guard Rust
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?logo=windows" alt="Windows">
-  <img src="https://img.shields.io/badge/Built%20With-Rust%20%2B%20WebView2-DEA584?logo=rust" alt="Rust">
-  <img src="https://img.shields.io/badge/Memory-~15%20MB-16a34a" alt="Memory">
-  <img src="https://img.shields.io/badge/Binary-~4%20MB%20Portable-fa541c" alt="Binary Size">
-  <img src="https://img.shields.io/badge/Local%20API-REST%20JSON-7c3aed" alt="REST API">
-</p>
+**Find a GPU, run your experiment, and shut down when the work is done.**
 
----
+A portable Windows console for AutoDL with priority-based GPU rentals, SSH, and a job-aware shutdown watchdog.
 
-## ✨ 项目简介
+[Quick start](#quick-start) · [Visual tour](#visual-tour) · [Features](#features) · [Local REST API](#local-rest-api-and-automation) · [Security](#security-and-privacy) · [Source map](#repository-layout)
 
-**AutoDL 算力守护台 (`AutoDLGuardRust`)** 是一个使用纯 **Rust**（`tao` + `wry` WebView2 + `russh` + `tiny_http`）构建的高性能 Windows 原生桌面客户端。
+![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-0078D4?style=flat-square)
+![Rust 2021](https://img.shields.io/badge/Rust-2021-B7410E?style=flat-square&logo=rust)
+![WebView2 Native](https://img.shields.io/badge/WebView2-Native-126B80?style=flat-square)
+![~15 MB RAM](https://img.shields.io/badge/RAM-~15%20MB-18794E?style=flat-square)
+![~4 MB Portable](https://img.shields.io/badge/Portable-~4%20MB-18794E?style=flat-square)
+![DPAPI + Session Auth](https://img.shields.io/badge/Security-DPAPI%20%2B%20Session%20Auth-5746AD?style=flat-square)
+[![v1.2.0](https://img.shields.io/badge/version-v1.2.0-334155?style=flat-square)](release/AutoDLGuardRust-v1.2.0-win64-portable.zip)
 
-它将 AutoDL 网页端核心控制台完整迁移至本地桌面，并针对科研与大模型训练痛点，内置了**多卡型优先级无人值守抢卡**、**一键本地/内置 SSH 终端**、**数据盘容量筛选与在线扩容/缩容**以及**跑完首个 GPU 任务后自动关机省钱**的智能守护引擎。
+[**Download the portable ZIP**](release/AutoDLGuardRust-v1.2.0-win64-portable.zip) · [Build from source](#build-from-source)
 
-- **超低资源占用**：单可执行文件约 `4 MB`（前端编译期完整内嵌，零外部 CDN 依赖），常驻工作集内存仅 **`~15 MB`**。
-- **零空闲后台流量**：无等待中的抢卡任务时 **0 后台卡市轮询**；关闭主窗口自动最小化驻留系统右下角托盘，抢到实例瞬间弹出独立原生 Win32 提醒窗。
-- **防重复扣费安全复核**：下单前二次全表重扫复核机器 `on_line == 2`、起租规则（`BaseN` / `UnitN`）与可扩容硬盘容量；遇到网络超时自动进入 `待核账 (needs_review)` 保护态，绝不盲目重放订单。
-- **开放本地 REST API**：内置 `42` 个标准化 JSON 接口与通用已鉴权子账号透传端点，方便外部 Python / Shell 脚本自动化编排。
+</div>
 
----
+## Why AutoDL Guard?
 
-## 📸 应用界面预览
+Suppose you need two GPUs and an extra 100 GB for checkpoints. You prefer an RTX 5090, but an A800 would work at the right price. Give Guard that shortlist and a price ceiling, then close the window. It watches the market from the system tray, checks the machine again before ordering, and alerts you when a rental succeeds.
 
-### 1. 算力市场 & 多卡组合抢机（支持硬盘扩容与三类镜像）
-> 默认浏览全站全部卡型（不预设绑定任何特定显卡），支持同时勾选多种目标显卡并编排抢卡优先级、设置单卡最高限价、选择付费扩容数据盘容量（GB）以及切换**官方基础镜像 / 我的私有镜像 / CodeWithGPU 社区镜像**。
+| Workflow | Browser or polling script | AutoDL Guard Rust |
+| --- | --- | --- |
+| Footprint | Keep a browser session or a separate runtime and dependencies running | Embedded UI, roughly 4 MB executable and 15 MB app working set¹ |
+| Idle traffic | Manual refreshes or a timer that keeps polling | Zero automatic market scans while the queue is idle |
+| Multi-GPU priority | Compare listings by hand or write ranking logic | Rank models, set a card count and price cap, and filter by region and disk capacity |
+| Two-phase verification | A listing can change between selection and checkout | Discover candidates, then repeat the relevant search and verify the exact host |
+| Shutdown | Watch the job or start a timer at boot | Wait for the first GPU task, then require continuous idle time |
+| Local security | Depends on browser storage, script secrets, and SSH settings | Windows DPAPI, authenticated loopback API, and in-memory SSH key pins |
 
-![算力市场与多卡抢卡](docs/screenshots/01-market.png)
+¹ Approximate figures for the release executable and the Guard process. WebView2 runs additional processes. Check your own working set in the sidebar or via `GET /api/metrics`. Wallet, image, and instance refreshes continue independently of market scans.
 
-### 2. 容器实例 & SSH 直连 & 本地磁盘在线扩缩容
-> 完整对齐 AutoDL 容器实例工作流：直观展示系统盘与数据盘实时占用条（支持**在线扩容**与**缩容退费**）、余额不足 24 小时预警、关机 15 天自动释放倒计时；支持**正常开机 / 无卡模式开机（¥0.10/时） / 重启 / 定时关机 / 升降配 / 克隆 / 保存私有镜像**，并可按实例独立开关智能关机守护。
+## Visual tour
 
-![容器实例与磁盘守护管理](docs/screenshots/02-instances.png)
+> **All screenshots depict 100% synthetic demo fixtures** (`demo_researcher`, `demo-inst-*`, `ssh-demo.example.com:2222`). Balances, machines, orders, and command output are illustrative.
 
-### 3. 一键 SSH 连接与内置 `russh` 快捷终端
-> 支持一键复制 SSH 登录指令与 `root` 密码（密码仅驻留本地内存，不落盘广播）、一键复制 `6006` 端口转发隧道命令、**一键拉起本机 Windows Terminal / PowerShell 直连 SSH**，或直接在应用**内置 SSH 快捷终端**中远程执行 `nvidia-smi`、`df -h` 等命令。
+### 1 · Rank GPU offers
 
-![内置SSH快捷终端](docs/screenshots/03-ssh-terminal.png)
+The numbered chips show the order in which Guard considers models. Compare idle cards, rental rules, memory, and available disk expansion in the same view. The active-task strip keeps an existing search visible while you configure the next one.
 
-### 4. 智能关机守护策略 & 本地开放 REST API 在线调试台
-> 可视化调整 GPU 空闲确认分钟数与忙碌阈值；内置本地开放 REST API 接口目录检索、一键复制 `cURL` 示例与在线请求调试器。
+![Market with three ranked GPU models, a 100 GB expansion request, and matching hosts](docs/screenshots/01-market.png)
 
-![守护设置与开放API调试台](docs/screenshots/04-api-and-guard.png)
+### 2 · Manage running and stopped instances
 
----
+Check the estimated time left on your balance, compare system and data disk usage, and see which jobs are still running. Each row has its own power controls, SSH tools, and watchdog switch.
 
-## 🚀 快速开始（免安装绿色版）
+![Three synthetic instances with disk meters, hourly costs, and individual shutdown controls](docs/screenshots/02-instances.png)
 
-### 方式一：直接运行安装包（推荐）
+### 3 · Check a job over SSH
 
-1. 下载仓库 [`release/AutoDLGuardRust-v1.2.0-win64-portable.zip`](release/AutoDLGuardRust-v1.2.0-win64-portable.zip)（或直接使用 [`dist/`](dist/) 目录下的 `AutoDLGuardRust.exe` + `WebView2Loader.dll`），解压到任意文件夹。
-2. 双击运行 **`AutoDLGuardRust.exe`**。
-3. 首次启动会自动弹出 **AutoDL 子账号登录框**，输入你的 AutoDL 子账号（如 `subuser@your_main_id`）和登录密码，验证通过后自动保存在本地 `config.json`（已列入 `.gitignore`，仅存本机）。
+Inspect GPU utilization and free space on `/root/autodl-tmp` from the quick command runner. Open a local terminal when you need an interactive shell.
 
-> **运行环境要求**：Windows 10 / 11 (x64)。系统自带 Edge WebView2 Runtime 即可原生渲染窗口；若极简系统未安装 WebView2，程序会自动平滑回退使用系统默认浏览器打开控制台并保留右下角托盘图标。
+![Built-in SSH runner showing two GPUs and data disk usage on ssh-demo.example.com](docs/screenshots/03-ssh-terminal.png)
 
-### 方式二：从源码编译
+### 4 · Tune the watchdog and inspect API calls
+
+Set the idle window and probe thresholds, load a route into the debugger, and compare the JSON response with the event log. The debugger masks known password and service-link fields.
+
+![Shutdown thresholds, searchable endpoint catalog, JSON debugger, and event history](docs/screenshots/04-api-and-guard.png)
+
+## Features
+
+### Multi-GPU priority sniper and zero-idle-traffic scanner
+
+1. **Define a match.** Pick models in preference order or explicitly select all models. Set the number of GPUs, maximum hourly price per card, allowed regions, network disk requirement, and extra data disk capacity. Guard checks enterprise-region access for the active sub-account.
+2. **Find candidates.** Waiting tasks share a market scan with a target interval of 15 seconds. Guard ranks offers by model priority or price. When the last waiting task leaves the queue, automatic market polling stops. Manual scans remain available.
+3. **Verify before ordering.** For pay-as-you-go tasks, Guard searches the candidate’s model and region again across pages. The machine ID must appear exactly once. Guard rechecks online status, instance slots, available GPUs, storage, and rental restrictions before submitting the order.
+4. **Handle uncertainty.** Lost inventory can trigger another scan. If the order may have succeeded despite a timeout, Guard marks the task `needs_review` and blocks automatic resubmission. Check the instance list and billing records before deleting and recreating the task.
+
+With enough cards available, `BaseN` requires at least *N* cards and `UnitN` requires a multiple of *N*. For example, with six idle cards, a three-card request passes `Base2` and fails `Unit2`. Guard also handles the remaining inventory when fewer than *N* cards are idle.
+
+### AutoDL console parity
+
+| Area | Controls |
+| --- | --- |
+| Billing | Pay-as-you-go rentals and prepaid daily, weekly, or monthly orders |
+| Images | Official base environments, private images, and CodeWithGPU community images |
+| Power | Start, stop, restart, schedule shutdown, or use **Non-GPU Start** for preparation and file transfers at the ¥0.10/hr rate shown in the UI |
+| Storage | Expand or shrink the data disk online, preview the cost and capacity limits, then confirm the change |
+| Compute | Scale GPU count on eligible stopped pay-as-you-go instances |
+| Reuse | Clone a stopped instance within its region, package a private image, or change the system image |
+| Services | Open JupyterLab or AutoPanel on demand and configure the protocols for ports 6006 and 6008 |
+
+Check the platform quote before confirming a paid action. **Release** destroys the instance. Use **Stop** to power it off and keep it available for later use.
+
+### Native and built-in SSH
+
+- **Interactive shell.** Guard launches `ssh.exe` in Windows Terminal, with a Windows console fallback. OpenSSH uses its own known-hosts file. Click **🔑 密码** only when you want to copy the root password.
+- **Quick commands.** The built-in `russh` client runs commands such as `nvidia-smi` and `df -h`. It shares an in-memory trust-on-first-use (TOFU) store with the watchdog. A changed key for a known host and port blocks the connection.
+- **Port forwarding.** Copy a tunnel command for port 6006 or retrieve both 6006 and 6008 commands through the API. The local listener binds to `127.0.0.1`.
+- **Password rotation.** Set a new password or let AutoDL generate one. Refresh the instance before copying its updated password.
+
+### Four-stage smart shutdown watchdog
+
+The watchdog applies to opted-in **pay-as-you-go** instances. Its first checkpoint is observing GPU work. You can install packages or stage a dataset after boot without starting an idle countdown.
+
+```mermaid
+stateDiagram-v2
+    [*] --> waiting_first_gpu_task
+    waiting_first_gpu_task --> gpu_task_running : GPU activity detected
+    gpu_task_running --> task_done_confirming : GPU and CPU idle
+    task_done_confirming --> gpu_task_running : GPU activity resumes
+    task_done_confirming --> auto_shut : Continuous idle window reached and shutdown accepted
+```
+
+By default, Guard probes every 60 seconds and requires 15 continuous idle minutes. CPU activity or an unsuccessful SSH probe resets the countdown. A restart requires fresh evidence of GPU work. Prepaid instances and unknown billing modes are skipped.
+
+## Quick start
+
+### Portable ZIP
+
+1. Download [AutoDLGuardRust v1.2.0 for Windows x64](release/AutoDLGuardRust-v1.2.0-win64-portable.zip) and extract it to a writable folder under your Windows profile.
+2. Keep `WebView2Loader.dll` beside `AutoDLGuardRust.exe` and double-click the executable. No installer or Rust toolchain is required. If WebView2 is unavailable, Guard opens the console in your default browser.
+3. Sign in with your AutoDL **sub-account** and password. Guard saves the account name and DPAPI-encrypted password beside the executable. Leave `config.example.json` untouched.
+4. Start with a manual market scan. Check your GPU count, image, disk size, and price cap before enabling automatic rentals.
+
+The interface is in Chinese. Closing the window keeps Guard running in the system tray. Use the tray menu to exit completely before changing startup options.
+
+### Build from source
+
+Use Windows 10 or 11 x64 and stable Rust (`x86_64-pc-windows-gnu` or `x86_64-pc-windows-msvc`). The frontend is compiled into the executable.
 
 ```powershell
-# 克隆仓库
 git clone https://github.com/square61/autodl-guard-rs.git
-cd autodl-guard-rs
-
-# 运行全部单元测试
+Set-Location autodl-guard-rs
 cargo test --bin AutoDLGuardRust
-
-# 编译体积与性能优化的 Release 可执行文件
-cargo build --release --bin AutoDLGuardRust
+cargo build --locked --release --bin AutoDLGuardRust
+Copy-Item .\dist\WebView2Loader.dll .\target\release\
+.\target\release\AutoDLGuardRust.exe
 ```
 
-编译产物位于 `target\release\AutoDLGuardRust.exe`，与 [`dist/WebView2Loader.dll`](dist/WebView2Loader.dll) 置于同一目录即可独立运行。
+The default suite skips an opt-in market check that requires an authorized live account.
 
----
+### Environment overrides
 
-## 🛡️ 智能关机守护状态机说明
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `PORT` | `8765` | Changes the loopback port. Takes precedence over `port.txt` beside the executable. |
+| `AUTO_GUARD_TEST` | Unset | Set to `1` to skip automatic ordering and the shutdown watchdog. Scans, refreshes, and manual API actions can still reach AutoDL. |
+| `AUTODL_GUARD_API_TOKEN` | Unset | Enables an additional, user-supplied API token for automation. The UI session token remains active. |
 
-很多自动关机脚本在「实例刚开机、训练代码还在准备数据或尚未启动」时就会误判空闲导致误关机。本应用在 `src/loops.rs` 与 `src/ssh.rs` 中实现了严格的四阶段状态机：
+For a temporary automation session, run the following in PowerShell from the extracted folder. It generates a fresh token in memory. Run client scripts from the same shell so they inherit the value.
 
-```text
-waiting_first_gpu_task (等待首个 GPU 任务：即使空闲再久也绝不关机)
-        │
-        ▼  SSH 探测到真实 GPU 负载 (利用率 ≥ 阈值 / 显存 ≥ 阈值 / /dev/nvidia* 进程句柄)
-gpu_task_running (训练/推理进行中；若仅 CPU 满载也会阻止关机)
-        │
-        ▼  GPU 与高负载进程全部结束
-task_done_confirming (进入连续空闲倒计时；期间若新任务启动或 SSH 异常则自动清零重计)
-        │
-        ▼  连续空闲满设定时长（默认 15 分钟）
-    auto_shut (自动发送关机指令停收 GPU 算力费，仅对按量计费实例生效)
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$rng.Dispose()
+$env:AUTODL_GUARD_API_TOKEN = [Convert]::ToBase64String($bytes)
+Start-Process .\AutoDLGuardRust.exe
 ```
 
----
+For repeatable automation, provision the same high-entropy value to Guard and your client from a secret store. Restart Guard to rotate it.
 
-## 🔌 本地开放 REST API 接口概览
+## Local REST API and automation
 
-程序启动后默认监听 `http://127.0.0.1:8765`（可通过环境变量 `PORT` 或同目录 `port.txt` 自定义端口）：
+The default base URL is `http://127.0.0.1:8765`. Every `/api/*` request requires `X-Guard-Token: <token>` or `Authorization: Bearer <token>`. The desktop UI supplies its session token automatically. External clients can use the value of `AUTODL_GUARD_API_TOKEN`.
 
-| 分类 | 方法与路径 | 功能说明 |
-|---|---|---|
-| **全局状态与目录** | `GET /api/state` | 获取实例、市场缓存、抢卡队列、镜像、钱包与守护状态快照 |
-| | `GET /api/endpoints` | 获取全部 42 个本地开放 REST API 自描述目录 |
-| | `GET /api/metrics` | 获取进程 PID、内存占用及累计接口字节流量 |
-| **算力市场与抢卡** | `POST /api/scan` | 按需扫描算力市场（自动展开子账号可访问地区并识别企业区权限） |
-| | `POST /api/grab/new` | 新建多卡并行抢卡任务（支持卡型优先级、限价、扩容数据盘 GB、三类镜像） |
-| | `POST /api/rent` | 创建指定主机实例（支持按量二次复核下单与包日/包周/包月预付费） |
-| **容器实例与磁盘** | `POST /api/power` | 实例开关机（支持 `mode: "non_gpu"` 无卡模式开机） |
-| | `POST /api/instance/disk_preview` | 预览数据盘在线扩容/缩容上限与实时日费 |
-| | `POST /api/instance/disk_change` | 执行数据盘在线扩容或缩容退费 |
-| | `POST /api/instance/change_config` | 关机按量实例升降 GPU 卡数配置 |
-| | `POST /api/instance/clone` | 同区克隆关机实例（可选拷贝 `/root/autodl-tmp` 数据盘） |
-| | `POST /api/instance/save_image` | 将关机实例打包保存为我的私有镜像 |
-| **SSH 实例与终端** | `POST /api/instance/ssh_cred` | 按需获取运行中实例的 SSH 登录命令、`root` 密码与本地隧道命令 |
-| | `POST /api/instance/ssh_terminal` | 一键拉起本机 Windows Terminal / PowerShell 直连实例 SSH |
-| | `POST /api/instance/ssh_exec` | 通过内置 `russh` 在实例内执行 Shell 命令并返回 `{output, elapsed_ms}` |
-| **通用扩展透传** | `POST /api/autodl/call` | 复用当前子账号登录态与 401 自动重登，透传调用任意 `/api/v1/...` 接口 |
+Send POST bodies as `application/json`, including `{}` for actions with no parameters. Bodies are limited to **1 MiB**. Expect `401` for missing or invalid credentials, `403` for a disallowed host or browser origin, `413` for an oversized body, and `415` for the wrong media type. Check the JSON response too. An HTTP 200 can carry an application error.
 
-更详细的接口请求体参数、Python 调用示例与内部架构说明请参阅 [`应用移交文档.md`](应用移交文档.md)。
+### Endpoint reference
 
----
+Use `GET /api/endpoints` for the running build’s parameter hints. The following routes use the same credentials and privileges as the console.
 
-## 📁 仓库目录结构
+| Area | Method | Routes |
+| --- | --- | --- |
+| Status and discovery | GET | `/api/state`, `/api/metrics`, `/api/endpoints`, `/api/test_notify` |
+| Account and preferences | POST | `/api/login`, `/api/settings` |
+| Market and rental | POST | `/api/scan`, `/api/rent` |
+| Task queue | POST | `/api/grab/new`, `/api/grab/stop`, `/api/grab/resume`, `/api/grab/guard`, `/api/grab/del`, `/api/grab/clear_stopped` |
+| Instance status | POST | `/api/instance/refresh`, `/api/instance/detail`, `/api/instance/monitor`, `/api/instance/web_urls` |
+| Power and lifecycle | POST | `/api/power`, `/api/instance/power_non_gpu`, `/api/instance/restart`, `/api/instance/recreate`, `/api/instance/timed_shutdown`, `/api/instance/guard`, `/api/release` |
+| Instance configuration | POST | `/api/instance/rename`, `/api/instance/change_config`, `/api/instance/protocol`, `/api/instance/disk_preview`, `/api/instance/disk_change` |
+| System and cloning | POST | `/api/instance/reset`, `/api/instance/change_image`, `/api/instance/save_image`, `/api/instance/clone` |
+| SSH | POST | `/api/instance/ssh_cred`, `/api/instance/ssh_terminal`, `/api/instance/ssh_exec`, `/api/instance/ssh_pwd` |
+| Image library | POST | `/api/images/refresh`, `/api/image/private/list`, `/api/image/private/rename`, `/api/image/private/delete`, `/api/image/cg/search` |
+| AutoDL sub-account passthrough | POST | `/api/autodl/call` |
 
-```text
-autodl-guard-rs/
-├── assets/
-│   ├── index.html          # 单文件零依赖前端控制台（编译期嵌入 EXE）
-│   └── autodl.ico          # 应用与系统托盘图标
-├── dist/
-│   ├── AutoDLGuardRust.exe # 编译好的正式版单文件主程序
-│   ├── WebView2Loader.dll  # WebView2 引导动态库
-│   └── config.example.json # 账号配置文件模板（真实 config.json 已被 Git 忽略）
-├── release/
-│   └── AutoDLGuardRust-v1.2.0-win64-portable.zip  # 开箱即用免安装压缩包
-├── docs/screenshots/       # 应用界面实机截图
-├── src/
-│   ├── main.rs             # 入口、单实例互斥、线程与窗口编排
-│   ├── api.rs              # AutoDL 子账号鉴权与订单/请求封装
-│   ├── loops.rs            # 市场扫描、全表复核抢机、三类镜像与关机守护循环
-│   ├── httpd.rs            # 本地 tiny_http 服务与 42 个开放 REST API
-│   ├── ssh.rs              # 纯 Rust russh GPU/CPU 忙碌探测与远程命令执行
-│   ├── state.rs            # 原子无 BOM 状态持久化
-│   └── winui.rs            # Win32 原生系统托盘、WebView2 窗口与抢卡提醒弹窗
-├── build.rs                # Windows 资源图标嵌入脚本
-├── Cargo.toml              # Rust 依赖与 Release LTO 体积优化配置
-└── 应用移交文档.md          # 完整架构设计与本地开放 REST API 参数手册
+`/api/autodl/call` accepts a relative AutoDL path, a method (`GET`, `POST`, `PUT`, or `DELETE`), and an optional JSON `body`. Guard adds the sub-account prefix and authenticates upstream. Treat API access as privileged. A client can place paid orders, retrieve secrets, execute commands, or release instances.
+
+### Python · list available services
+
+This standard-library example reads availability flags without requesting login links.
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+base = f"http://127.0.0.1:{os.getenv('PORT', '8765')}"
+headers = {"X-Guard-Token": os.environ["AUTODL_GUARD_API_TOKEN"]}
+request = Request(f"{base}/api/state", headers=headers)
+with urlopen(request, timeout=10) as response:
+    state = json.load(response)
+
+for instance in state["instances"]:
+    print(instance["uuid"], instance["status"],
+          "JupyterLab", instance["has_jupyter"],
+          "AutoPanel", instance["has_autopanel"])
 ```
 
----
+To open a service, send `{"uuid":"demo-inst-a800-001"}` with the actual instance UUID to `POST /api/instance/web_urls`. A successful response contains `data.jupyter_url` and `data.autopanel_url`. Either can be empty. Treat the returned links as credentials and keep them out of logs.
 
-## 🔒 隐私与安全设计
+### cURL · inspect the service and preview a disk change
 
-- **凭据本地隔离**：登录密码仅在本地 `config.json` 保存并在登录请求时进行 SHA-1 摘要换票；运行中实例的 `root` SSH 密码仅驻留在进程私有内存表中，**绝不写入 `guard_state.json` 或随 `/api/state` 广播**。
-- **同源策略保护**：本地 HTTP 服务仅绑定 `127.0.0.1` 回环地址且不返回通配 CORS 头，防止外部网页跨域试探本机接口。
+These Bash examples assume the token is already present in your shell environment. Replace the synthetic UUID before requesting a quote. The preview leaves the disk unchanged.
+
+```bash
+base="http://127.0.0.1:${PORT:-8765}"
+
+curl --fail --silent --show-error "$base/api/metrics" \
+  -H "X-Guard-Token: $AUTODL_GUARD_API_TOKEN"
+
+curl --fail --silent --show-error "$base/api/instance/disk_preview" \
+  -H "Authorization: Bearer $AUTODL_GUARD_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"uuid":"demo-inst-a800-001","opt_type":"expand","change_gb":50}'
+```
+
+## Security and privacy
+
+| Boundary | What Guard does |
+| --- | --- |
+| Local sign-in | Windows DPAPI protects the password for the current Windows user. On load, Guard replaces a legacy `password` field with base64-encoded `password_dpapi`. The account name remains readable. |
+| Instance credentials | An in-memory vault holds root passwords and token-bearing JupyterLab and AutoPanel URLs. Each successful refresh drops absent instances. Switching accounts clears the vault, instance list, private images, and SSH pins. |
+| SSH trust | The built-in client pins the first key fingerprint per host and port for the session. Successful recreate and system reinitialization operations reset the affected pin. Verify unexpected key changes before reconnecting. |
+| Browser requests | Guard binds to `127.0.0.1`, checks the Host and Origin against the local listener, rejects cross-site browser requests, and requires a token on every API call. POST requests must use JSON. |
+| Session scope | The OS random generator supplies 256 bits for a fresh token at launch. Guard puts the hex token in the local HTML page and marks responses as non-cacheable. |
+
+**Trust boundary.** The console page itself is readable over loopback. A process on the same machine that can fetch it can obtain the session token. These browser protections help prevent cross-site request forgery and DNS rebinding. Use a trusted Windows session and keep the listener off shared networks and reverse proxies.
+
+Guard keeps settings, tasks, and watchdog state in `guard_state.json`. Review logs and state files before sharing them. Opening a service passes its login URL to the browser, and explicitly copied passwords may remain in clipboard history.
+
+## Repository layout
+
+| Path | Responsibility |
+| --- | --- |
+| [`src/main.rs`](src/main.rs) · [`src/winui.rs`](src/winui.rs) | Startup, WebView2 window, tray, and native notifications |
+| [`src/api.rs`](src/api.rs) | AutoDL authentication, DPAPI configuration, request handling, and orders |
+| [`src/httpd.rs`](src/httpd.rs) | Loopback HTTP server, request guards, route catalog, and terminal launcher |
+| [`src/loops.rs`](src/loops.rs) | Market scans, verification, background refreshes, credential vault, and watchdog |
+| [`src/ssh.rs`](src/ssh.rs) · [`src/state.rs`](src/state.rs) | SSH probes and commands, key pins, event history, and state persistence |
+| [`assets/`](assets/) · [`build.rs`](build.rs) | Embedded HTML, CSS, JavaScript, and Windows icon resources |
+| [`docs/screenshots/`](docs/screenshots/) | High-DPI visual tour with synthetic data |
+| [`dist/`](dist/) · [`release/`](release/) | Windows executable, WebView2 loader, example configuration, and portable archive |

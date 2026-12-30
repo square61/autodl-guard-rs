@@ -4,7 +4,7 @@ use chrono::Local;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::AtomicI64;
 use std::sync::Mutex;
 
 pub struct Ctx {
@@ -146,13 +146,19 @@ impl Ctx {
     }
 
     pub fn event(&self, kind: &str, text: &str) {
-        {
+        let text = {
             let mut st = self.state.lock().unwrap();
+            // Upstream errors may echo the full sub-account in an event.
+            let text = match st["account"].as_str().filter(|a| a.contains('@')) {
+                Some(account) => text.replace(account, "sub***@***"),
+                None => text.to_owned(),
+            };
             let ev = json!({"t": now_hms(), "kind": kind, "text": text});
             let events = st.get_mut("events").unwrap().as_array_mut().unwrap();
             events.insert(0, ev);
             events.truncate(300);
-        }
+            text
+        };
         self.log(&format!("{}: {}", kind, text));
     }
 
@@ -238,8 +244,7 @@ impl Ctx {
             if is_legacy_4090_default {
                 fixed.clear();
             }
-            st["settings"]["specs"] =
-                Value::Array(fixed.into_iter().map(Value::String).collect());
+            st["settings"]["specs"] = Value::Array(fixed.into_iter().map(Value::String).collect());
 
             // 将用户持久化的 custom_gpus 合并进 gpu_catalog
             let custom: Vec<String> = st["settings"]["custom_gpus"]
@@ -254,7 +259,9 @@ impl Ctx {
             if let Some(cat) = st["gpu_catalog"].as_array_mut() {
                 for g in custom {
                     if !cat.iter().any(|x| x["name"].as_str() == Some(g.as_str())) {
-                        cat.push(json!({"name": g, "group": "other", "vram_gb": 0, "ref_price": 0.0}));
+                        cat.push(
+                            json!({"name": g, "group": "other", "vram_gb": 0, "ref_price": 0.0}),
+                        );
                     }
                 }
             }
@@ -303,6 +310,26 @@ pub fn base_dir() -> PathBuf {
 #[cfg(test)]
 mod state_tests {
     use super::*;
+
+    #[test]
+    fn events_mask_account_in_memory_and_on_disk() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("event-test-{}", std::process::id()));
+        let ctx = Ctx::new(dir.clone());
+        ctx.state.lock().unwrap()["account"] = json!("demo@example.com");
+        ctx.event("login", "Signed in as demo@example.com");
+        assert_eq!(
+            ctx.state.lock().unwrap()["events"][0]["text"],
+            "Signed in as sub***@***"
+        );
+        assert!(!fs::read_to_string(&ctx.logfile)
+            .unwrap()
+            .contains("example.com"));
+        fs::remove_file(&ctx.logfile).unwrap();
+        fs::remove_dir(dir.join("logs")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn legacy_default_4090_specs_are_cleared_unless_explicitly_user_set() {

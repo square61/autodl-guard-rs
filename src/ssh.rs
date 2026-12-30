@@ -1,6 +1,7 @@
 //! SSH 探测(russh) —— 对应 Python watchdog 的 paramiko 探针
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 const SERVICE_RE: &str = "jupyter|ipykernel|tensorboard|/init/|code-server|sshd";
 
@@ -23,7 +24,40 @@ echo "NC=$NC"
 "#).replace("@SVC@", SERVICE_RE)
 }
 
-struct ClientHandler;
+type Host = (String, u16);
+static KNOWN_HOSTS: LazyLock<Mutex<HashMap<Host, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn clear_known_host(host: &str, port: u16) {
+    KNOWN_HOSTS
+        .lock()
+        .unwrap()
+        .remove(&(host.to_ascii_lowercase(), port));
+}
+
+pub fn clear_all_known_hosts() {
+    KNOWN_HOSTS.lock().unwrap().clear();
+}
+
+struct ClientHandler {
+    endpoint: Host,
+}
+
+impl ClientHandler {
+    fn new(host: &str, port: u16) -> Self {
+        Self {
+            endpoint: (host.to_ascii_lowercase(), port),
+        }
+    }
+
+    fn trust(&self, fingerprint: &str) -> bool {
+        let mut hosts = KNOWN_HOSTS.lock().unwrap();
+        hosts
+            .entry(self.endpoint.clone())
+            .or_insert_with(|| fingerprint.to_owned())
+            == fingerprint
+    }
+}
 
 #[async_trait::async_trait]
 impl russh::client::Handler for ClientHandler {
@@ -31,9 +65,9 @@ impl russh::client::Handler for ClientHandler {
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh_keys::key::PublicKey,
+        server_public_key: &russh_keys::key::PublicKey,
     ) -> Result<bool, Self::Error> {
-        Ok(true) // 与 paramiko AutoAddPolicy 一致: 接受任何主机密钥
+        Ok(self.trust(&server_public_key.fingerprint()))
     }
 }
 
@@ -133,7 +167,7 @@ async fn ssh_exec_capped(
     max_bytes: usize,
 ) -> Result<String, String> {
     let config = std::sync::Arc::new(russh::client::Config::default());
-    let mut sess = russh::client::connect(config, (host, port), ClientHandler)
+    let mut sess = russh::client::connect(config, (host, port), ClientHandler::new(host, port))
         .await
         .map_err(|e| e.to_string())?;
     let authed = sess
@@ -280,6 +314,43 @@ pub type _Json = Value;
 #[cfg(test)]
 mod probe_tests {
     use super::*;
+
+    #[test]
+    fn tofu_pins_each_endpoint_and_clears_on_rebuild_or_account_switch() {
+        let first = ClientHandler::new("ssh-demo.example.com", 2222);
+        let same = ClientHandler::new("SSH-DEMO.example.com", 2222);
+        let other = ClientHandler::new("ssh-demo.example.com", 2223);
+        assert!(first.trust("a"));
+        assert!(same.trust("a"));
+        assert!(!same.trust("b"));
+        assert!(first.trust("a"));
+        assert!(other.trust("b"));
+        clear_known_host("ssh-demo.example.com", 2222);
+        assert!(first.trust("b"));
+        assert!(!other.trust("c"));
+
+        let base = std::env::temp_dir().join(format!("guard-switch-{}", std::process::id()));
+        let ctx = crate::state::Ctx::new(base.clone());
+        let sess = crate::api::Sessions::new();
+        let generation = sess.generation();
+        ctx.state.lock().unwrap()["instances"] = serde_json::json!([{"uuid": "old"}]);
+        ctx.state.lock().unwrap()["private_images"] = serde_json::json!([{"name": "old"}]);
+        crate::loops::pw_cred()
+            .lock()
+            .unwrap()
+            .insert("old".into(), serde_json::json!({"root_password":"old"}));
+        sess.set_credentials(&ctx, "new", "demo");
+        assert_ne!(sess.generation(), generation);
+        assert!(crate::loops::pw_cred().lock().unwrap().is_empty());
+        let st = ctx.state.lock().unwrap();
+        assert_eq!(st["instances"], serde_json::json!([]));
+        assert_eq!(st["private_images"], serde_json::json!([]));
+        assert!(first.trust("c"));
+        assert!(other.trust("c"));
+        clear_all_known_hosts();
+        std::fs::remove_dir(base.join("logs")).unwrap();
+        std::fs::remove_dir(base).unwrap();
+    }
 
     #[test]
     fn gpu_and_cpu_busy_are_reported_separately() {

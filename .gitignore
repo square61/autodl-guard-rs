@@ -2,7 +2,19 @@
 /target/
 
 # Local runtime credentials, state, logs, and WebView2 user profile (NEVER COMMIT)
-config.json
+.env*
+config*.json
+!config.example.json
+!dist/config.example.json
+*.pem
+*.key
+id_rsa
+*.pdb
+*.dmp
+EBWebView/
+logs*.zip
+.idea/
+.vscode/
 guard_state.json
 guard_state.tmp
 port.txt
