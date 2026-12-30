@@ -1,0 +1,36 @@
+[package]
+name = "autodl_guard"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "AutoDLGuardRust"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+tiny_http = "0.12"
+ureq = { version = "2", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+base64 = "0.22"
+chrono = "0.4"
+winapi = { version = "0.3", features = [
+    "winuser", "windef", "wingdi", "shellapi", "libloaderapi",
+    "handleapi", "errhandlingapi", "basetsd", "winbase", "synchapi",
+    "minwindef", "winnt", "processenv", "consoleapi", "psapi", "processthreadsapi",
+] }
+russh = "0.45"
+russh-keys = "0.45"
+async-trait = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+wry = "0.58.2"
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

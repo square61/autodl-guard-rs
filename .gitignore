@@ -1,0 +1,21 @@
+# Rust build artifacts
+/target/
+
+# Local runtime credentials, state, logs, and WebView2 user profile (NEVER COMMIT)
+config.json
+guard_state.json
+guard_state.tmp
+port.txt
+test_mode.txt
+logs/
+*.log
+*.WebView2/
+
+# Local debug dumps, backups, and internal probe scripts
+/*.txt
+dist/*.bak
+dist/*.tmp
+dist/*pending*.exe
+dist/e2e-*/
+/dist_test/
+/examples/

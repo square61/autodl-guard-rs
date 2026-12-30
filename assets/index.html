@@ -1,0 +1,3513 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoDL 算力控制台 & 智能守护台</title>
+<style>
+  :root {
+    --primary: #1677ff;
+    --primary-hover: #4096ff;
+    --primary-bg: #eef5ff;
+    --primary-border: #adc6ff;
+    --orange: #fa541c;
+    --orange-warm: #ff6a00;
+    --orange-bg: #fff7e6;
+    --orange-border: #ffd591;
+    --green: #16a34a;
+    --green-bg: #ecfdf3;
+    --green-border: #abefc6;
+    --red: #e11d48;
+    --red-bg: #fff1f3;
+    --amber: #d97706;
+    --amber-bg: #fef9c3;
+    --purple: #7c3aed;
+    --purple-bg: #f5f3ff;
+    --sidebar-bg: #0b1526;
+    --sidebar-hover: #16233b;
+    --sidebar-active: #1677ff;
+    --bg: #f2f4f8;
+    --card: #ffffff;
+    --border: #e4e8f0;
+    --border-light: #eef1f6;
+    --text: #1d2433;
+    --text-sec: #525d73;
+    --muted: #8792a6;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 8px rgba(15, 23, 42, 0.03);
+    --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12);
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+  /* ============ 左侧导航栏 ============ */
+  .sidebar {
+    width: 214px;
+    flex-shrink: 0;
+    background: linear-gradient(180deg, #0b1526 0%, #0f1d35 100%);
+    color: #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+    border-right: 1px solid rgba(255,255,255,0.06);
+  }
+  .brand {
+    height: 56px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  .brand-logo {
+    width: 30px; height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #1677ff 0%, #36cfc9 100%);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 800; font-size: 15px;
+    box-shadow: 0 3px 10px rgba(22, 119, 255, 0.38);
+    flex-shrink: 0;
+  }
+  .brand-title { font-size: 14.5px; font-weight: 700; color: #fff; letter-spacing: 0.3px; }
+  .brand-sub { font-size: 10.5px; color: #7c90b0; display: block; margin-top: -2px; }
+
+  .nav-group-label {
+    padding: 14px 16px 6px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #637594;
+    font-weight: 600;
+  }
+  .nav-list { padding: 0 10px; display: flex; flex-direction: column; gap: 4px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    color: #b4c2d9;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: all 0.15s ease;
+    border: none; background: transparent; width: 100%; text-align: left;
+  }
+  .nav-item:hover { background: var(--sidebar-hover); color: #fff; }
+  .nav-item.active {
+    background: var(--sidebar-active);
+    color: #fff;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(22, 119, 255, 0.32);
+  }
+  .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.92; }
+  .nav-badge {
+    margin-left: auto;
+    padding: 1px 7px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(255,255,255,0.14);
+    color: #fff;
+  }
+  .nav-badge.pulse { background: #ff6a00; animation: softpulse 2s infinite; }
+  .nav-badge.green { background: #16a34a; }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding: 12px 14px;
+    border-top: 1px solid rgba(255,255,255,0.07);
+    font-size: 11.5px;
+    color: #7c90b0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sys-stat { display: flex; justify-content: space-between; align-items: center; }
+  .sys-stat b { color: #cbd5e1; font-weight: 600; font-family: Consolas, "SF Mono", monospace; }
+
+  /* ============ 主体布局 ============ */
+  .main-area {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .topbar {
+    height: 56px;
+    flex-shrink: 0;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 1px 3px rgba(15,23,42,0.02);
+    z-index: 10;
+  }
+  .page-heading {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .scan-status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    color: var(--text-sec);
+  }
+  .scan-status-pill.active { background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary); }
+  .scan-status-pill.scanning { background: var(--orange-bg); border-color: var(--orange-border); color: var(--orange); }
+
+  .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .top-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 11px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .top-chip b { color: var(--text); font-weight: 700; }
+  .top-chip .money { color: var(--orange-warm); }
+  .acct-btn { cursor: pointer; background: #fff; }
+  .acct-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-bg); }
+
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot.ok { background: var(--green); box-shadow: 0 0 0 3px rgba(22,163,74,0.15); }
+  .dot.err { background: var(--red); box-shadow: 0 0 0 3px rgba(225,29,72,0.15); }
+  .dot.pulse { background: var(--primary); animation: softpulse 1.5s infinite; }
+  .dot.orange { background: var(--orange); animation: softpulse 1s infinite; }
+
+  @keyframes softpulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.92); }
+  }
+
+  .content { flex: 1; overflow-y: auto; padding: 16px 20px 28px; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 15px 17px;
+    margin-bottom: 13px;
+    box-shadow: var(--shadow-sm);
+  }
+  .card-header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .card-title { font-size: 14px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+
+  /* ============ 通用按钮与控件 ============ */
+  button {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    border-radius: 7px;
+    padding: 5px 12px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: all 0.14s ease;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: #fafcff; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary {
+    background: var(--primary); border-color: var(--primary); color: #fff;
+    font-weight: 600; box-shadow: 0 2px 6px rgba(22,119,255,0.2);
+  }
+  button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: #fff; }
+  button.grab-cta {
+    background: linear-gradient(135deg, #ff6a00 0%, #fa541c 100%);
+    border-color: #fa541c; color: #fff; font-weight: 700;
+    padding: 7px 16px; font-size: 13px;
+    box-shadow: 0 3px 10px rgba(250, 84, 28, 0.26);
+  }
+  button.grab-cta:hover:not(:disabled) { filter: brightness(1.06); color: #fff; }
+  button.rent-btn {
+    background: var(--orange-warm); border-color: var(--orange-warm);
+    color: #fff; font-weight: 600; padding: 6px 15px;
+  }
+  button.rent-btn:hover:not(:disabled) { background: #e85d00; border-color: #e85d00; color: #fff; }
+  button.danger { color: var(--red); border-color: #fecdd3; background: #fff; }
+  button.danger:hover:not(:disabled) { background: var(--red-bg); border-color: var(--red); color: var(--red); }
+  button.success-outline { color: var(--green); border-color: var(--green-border); background: var(--green-bg); }
+  button.success-outline:hover:not(:disabled) { border-color: var(--green); background: #dcfce7; color: var(--green); }
+  button.sm { padding: 3px 8px; font-size: 11.8px; border-radius: 6px; }
+  button.xs { padding: 2px 6px; font-size: 11px; border-radius: 5px; }
+  button.ghost { border-color: transparent; background: transparent; color: var(--primary); padding: 2px 6px; }
+  button.ghost:hover { background: var(--primary-bg); }
+
+  input[type=text], input[type=number], input[type=password], input[type=datetime-local], select, textarea {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 12.5px;
+    color: var(--text);
+    background: #fff;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    font-family: inherit;
+  }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12);
+  }
+  .muted { color: var(--muted); font-size: 11.8px; }
+
+  .switch-wrap { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; font-size: 12.5px; font-weight: 500; }
+  .switch {
+    position: relative; width: 34px; height: 19px;
+    background: #cbd5e1; border-radius: 99px;
+    transition: background 0.18s; flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 15px; height: 15px; background: #fff; border-radius: 50%;
+    transition: transform 0.18s; box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+  }
+  .switch.on { background: var(--green); }
+  .switch.on::after { transform: translateX(15px); }
+
+  /* ============ 算力市场多维筛选面板 ============ */
+  .filter-matrix { display: flex; flex-direction: column; gap: 11px; }
+  .f-row {
+    display: flex; align-items: flex-start; gap: 14px;
+    padding-bottom: 11px; border-bottom: 1px dashed var(--border-light);
+  }
+  .f-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .f-label { width: 74px; flex-shrink: 0; color: var(--text-sec); font-weight: 600; font-size: 12.5px; padding-top: 4px; }
+  .f-body { flex: 1; min-width: 0; }
+
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .f-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 11px; border-radius: 6px;
+    border: 1px solid var(--border); background: #fff; color: var(--text);
+    font-size: 12px; cursor: pointer; user-select: none; transition: all 0.13s ease;
+  }
+  .f-pill:hover { border-color: var(--primary); color: var(--primary); }
+  .f-pill.active { background: var(--primary-bg); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+  .f-pill .sub-cnt { font-size: 11px; padding: 0 5px; border-radius: 4px; background: #f1f5f9; color: var(--text-sec); }
+  .f-pill .sub-cnt.has { background: var(--green-bg); color: var(--green); font-weight: 600; }
+
+  .gpu-series-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .series-tab {
+    padding: 3px 10px; border-radius: 99px; font-size: 12px; cursor: pointer;
+    background: #f1f5f9; color: var(--text-sec); border: 1px solid transparent; font-weight: 500;
+  }
+  .series-tab:hover { color: var(--primary); }
+  .series-tab.active { background: #1d2433; color: #fff; font-weight: 600; }
+  .preset-link { font-size: 12px; color: var(--primary); cursor: pointer; padding: 2px 7px; border-radius: 5px; background: transparent; border: none; }
+  .preset-link:hover { background: var(--primary-bg); }
+
+  .gpu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 6px; }
+  .gpu-tag {
+    position: relative; display: flex; flex-direction: column; gap: 2px;
+    padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: #fff; cursor: pointer; user-select: none; transition: all 0.13s ease;
+  }
+  .gpu-tag:hover { border-color: var(--primary-border); background: #fcfdff; }
+  .gpu-tag.active { border-color: var(--primary); background: var(--primary-bg); box-shadow: 0 0 0 1px var(--primary) inset; }
+  .gpu-tag-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .gpu-tag-name { font-weight: 700; font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gpu-tag.active .gpu-tag-name { color: var(--primary); }
+  .gpu-vram { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: #f1f5f9; color: var(--text-sec); font-weight: 600; flex-shrink: 0; }
+  .gpu-tag.active .gpu-vram { background: #dbeafe; color: #1d4ed8; }
+  .gpu-tag-bot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
+  .gpu-price { color: var(--orange-warm); font-weight: 600; }
+  .gpu-stock { font-size: 11px; color: var(--muted); }
+  .gpu-stock.avail { color: var(--green); font-weight: 600; }
+  .gpu-order-badge {
+    position: absolute; top: -6px; left: -6px;
+    min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px;
+    background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .selected-order-bar {
+    margin-top: 8px; padding: 7px 11px; border-radius: 8px;
+    background: #f8fafc; border: 1px solid var(--border-light);
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px;
+  }
+  .order-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 6px; background: #fff;
+    border: 1px solid var(--primary-border); color: var(--primary); font-weight: 600; font-size: 11.8px;
+  }
+  .order-chip span.act { cursor: pointer; color: var(--muted); padding: 0 2px; font-weight: 700; }
+  .order-chip span.act:hover { color: var(--red); }
+
+  .num-pill { min-width: 36px; text-align: center; justify-content: center; font-weight: 600; }
+  .action-bar { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; padding-top: 4px; }
+  .ctrl-group { display: inline-flex; align-items: center; gap: 6px; }
+  .ctrl-group label { font-size: 12px; color: var(--text-sec); font-weight: 500; white-space: nowrap; }
+
+  /* 镜像 3-Tab 选择器 */
+  .img-type-tabs { display: inline-flex; background: #f1f5f9; padding: 2px; border-radius: 7px; gap: 2px; }
+  .img-type-btn {
+    border: none; background: transparent; padding: 4px 11px; border-radius: 5px;
+    font-size: 12px; color: var(--text-sec); font-weight: 600; cursor: pointer;
+  }
+  .img-type-btn.active { background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+
+  /* 活跃抢卡任务速览横条 */
+  .active-tasks-strip {
+    background: linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%);
+    border: 1px solid #bfdbfe; border-radius: var(--radius);
+    padding: 10px 15px; margin-bottom: 13px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .strip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .strip-item {
+    display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+    background: #fff; border: 1px solid #dbeafe; border-radius: 8px;
+    padding: 6px 11px; font-size: 12px;
+  }
+
+  /* ============ 现货主机卡片 ============ */
+  .market-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 11px; }
+  .host-list { display: flex; flex-direction: column; gap: 9px; }
+  .host-card {
+    background: #fff; border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 16px; display: grid;
+    grid-template-columns: 1.25fr 1.25fr 1.65fr 1fr;
+    gap: 14px; align-items: center; transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .host-card:hover { border-color: var(--primary-border); box-shadow: 0 4px 14px rgba(22, 119, 255, 0.08); }
+  @media (max-width: 1100px) { .host-card { grid-template-columns: 1fr 1fr; } }
+  .hc-title { font-size: 14px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex-wrap: wrap; }
+  .hc-meta { display: flex; flex-wrap: wrap; gap: 5px; font-size: 11.5px; color: var(--muted); }
+  .meta-tag { background: #f4f6fa; padding: 1px 7px; border-radius: 4px; color: var(--text-sec); }
+  .meta-tag.copyable { cursor: pointer; }
+  .meta-tag.copyable:hover { background: var(--primary-bg); color: var(--primary); }
+  .meta-tag.blue { background: var(--primary-bg); color: var(--primary); font-weight: 600; }
+  .meta-tag.amber { background: var(--amber-bg); color: var(--amber); font-weight: 600; }
+  .meta-tag.green { background: var(--green-bg); color: var(--green); font-weight: 600; }
+
+  .hc-gpu-name { font-size: 14px; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex-wrap: wrap; }
+  .vram-pill { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: #eff6ff; color: var(--primary); }
+  .idle-bar-wrap { display: flex; align-items: center; gap: 8px; }
+  .idle-progress { width: 72px; height: 7px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
+  .idle-progress > i { display: block; height: 100%; background: var(--green); border-radius: 99px; }
+  .idle-txt { font-size: 12px; font-weight: 700; color: var(--green); }
+  .idle-txt.low { color: var(--amber); }
+
+  .hc-specs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; font-size: 12px; color: var(--text-sec); }
+  .hc-specs b { color: var(--text); font-weight: 600; }
+  .hc-cpu-model { grid-column: 1 / -1; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hc-action { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .price-main { color: var(--orange-warm); font-size: 18px; font-weight: 800; line-height: 1.1; }
+  .price-main small { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+  .price-sub { font-size: 11px; color: var(--muted); text-align: right; }
+
+  /* ============ 统计卡 & 表格 ============ */
+  .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 11px; margin-bottom: 13px; }
+  .stat-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; box-shadow: var(--shadow-sm); }
+  .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .stat-val { font-size: 20px; font-weight: 800; color: var(--text); }
+  .stat-sub { font-size: 11.5px; color: var(--text-sec); margin-top: 3px; }
+
+  .alert-banner {
+    padding: 9px 14px; border-radius: 8px; margin-bottom: 12px;
+    background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+    font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left; color: var(--text-sec); font-weight: 600;
+    padding: 9px 9px; background: #f8fafc;
+    border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 10px 9px; border-bottom: 1px solid var(--border-light); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #fafcff; }
+
+  .st-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  }
+  .st-badge.running { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+  .st-badge.waiting { background: var(--primary-bg); color: var(--primary); border: 1px solid var(--primary-border); }
+  .st-badge.shutdown { background: #f1f5f9; color: var(--text-sec); border: 1px solid #e2e8f0; }
+  .st-badge.warn { background: var(--amber-bg); color: var(--amber); border: 1px solid #fde68a; }
+  .st-badge.err { background: var(--red-bg); color: var(--red); border: 1px solid #fecdd3; }
+  .st-badge.purple { background: var(--purple-bg); color: var(--purple); border: 1px solid #ddd6fe; }
+
+  .gpu-mini-chip {
+    display: inline-block; padding: 1px 7px; margin: 1px 3px 1px 0;
+    border-radius: 5px; background: #f1f5f9; border: 1px solid #e2e8f0;
+    font-size: 11.5px; font-weight: 600; color: var(--text);
+  }
+  .gpu-mini-chip.hit { background: var(--green-bg); border-color: var(--green-border); color: var(--green); }
+
+  /* 磁盘使用进度条 */
+  .disk-meter { display: flex; flex-direction: column; gap: 4px; min-width: 175px; }
+  .disk-line { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; gap: 6px; }
+  .bar-track { width: 100%; height: 5px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--primary); border-radius: 99px; }
+  .bar-fill.high { background: var(--red); }
+  .bar-fill.mid { background: var(--amber); }
+
+  /* SSH 与快捷工具按钮簇 */
+  .tool-cluster { display: flex; flex-direction: column; gap: 5px; min-width: 215px; }
+  .tool-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+
+  /* 日志 & 终端输出框 */
+  .log-box {
+    max-height: 390px; overflow-y: auto;
+    background: #0f172a; color: #e2e8f0;
+    border-radius: 9px; padding: 11px 13px;
+    font: 12px/1.6 Consolas, "SF Mono", "Microsoft YaHei", monospace;
+  }
+  .log-row { padding: 3px 0; border-bottom: 1px dashed rgba(255,255,255,0.06); display: flex; gap: 8px; }
+  .log-row:last-child { border-bottom: none; }
+  .log-t { color: #64748b; flex-shrink: 0; }
+  .log-k { font-weight: 700; flex-shrink: 0; min-width: 60px; }
+  .lk-grab { color: #60a5fa; }
+  .lk-rent { color: #fb923c; }
+  .lk-guard, .lk-watch { color: #4ade80; }
+  .lk-power { color: #facc15; }
+  .lk-error { color: #fb7185; }
+  .lk-info, .lk-login { color: #a78bfa; }
+
+  .ssh-term-out {
+    background: #0b1120; color: #d1fae5;
+    border: 1px solid #1e293b; border-radius: 8px;
+    padding: 12px 14px; height: 310px; overflow-y: auto;
+    font: 12.2px/1.55 Consolas, "SF Mono", monospace;
+    white-space: pre-wrap; word-break: break-all;
+  }
+
+  .empty-state { text-align: center; padding: 34px 18px; color: var(--muted); }
+  .empty-state h4 { font-size: 14px; color: var(--text-sec); margin-bottom: 5px; }
+
+  /* ============ 弹窗 Modal ============ */
+  .mask {
+    position: fixed; inset: 0;
+    background: rgba(15, 23, 42, 0.46);
+    backdrop-filter: blur(2px);
+    display: none; align-items: center; justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  .mask.show { display: flex; }
+  .modal {
+    background: #fff; border-radius: 12px;
+    padding: 20px 22px; width: 540px; max-width: 95vw; max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: var(--shadow-md);
+    border: 1px solid var(--border);
+  }
+  .modal.wide { width: 720px; }
+  .modal h3 { font-size: 15.5px; font-weight: 700; margin-bottom: 12px; color: var(--text); display: flex; align-items: center; justify-content: space-between; }
+  .modal .field { display: flex; align-items: center; margin-bottom: 11px; gap: 12px; }
+  .modal .field label { width: 92px; color: var(--text-sec); font-size: 12.5px; font-weight: 600; flex-shrink: 0; }
+  .modal .field select, .modal .field input { flex: 1; min-width: 0; }
+  .modal .price-box {
+    background: var(--orange-bg); border: 1px solid var(--orange-border);
+    border-radius: 8px; padding: 10px 13px; margin: 11px 0;
+    font-size: 12.5px; color: #9a3412;
+  }
+  .modal .info-box {
+    background: #f8fafc; border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 13px; margin: 10px 0;
+    font-size: 12px; color: var(--text-sec);
+  }
+  .modal .btns { display: flex; justify-content: flex-end; gap: 9px; margin-top: 15px; }
+
+  .ops-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .op-tile {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+    cursor: pointer; background: #fff; text-align: left; width: 100%;
+  }
+  .op-tile:hover:not(:disabled) { border-color: var(--primary); background: var(--primary-bg); }
+  .op-tile b { font-size: 13px; color: var(--text); }
+  .op-tile span { font-size: 11.2px; color: var(--muted); white-space: normal; }
+  .op-tile.danger-tile:hover:not(:disabled) { border-color: var(--red); background: var(--red-bg); }
+  .op-tile.danger-tile b { color: var(--red); }
+
+  .kv-grid { display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 12.5px; }
+  .kv-grid dt { color: var(--muted); font-weight: 500; }
+  .kv-grid dd { color: var(--text); font-weight: 600; word-break: break-all; }
+
+  #toast {
+    display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #fff; padding: 9px 18px; border-radius: 9px;
+    font-size: 12.8px; font-weight: 500; z-index: 300; max-width: 84vw;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.24);
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== 左侧导航栏 ==================== -->
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-logo">A</div>
+    <div>
+      <span class="brand-title">AutoDL 守护台</span>
+      <span class="brand-sub">完整控制台 · 抢卡 · SSH · 硬盘</span>
+    </div>
+  </div>
+
+  <div class="nav-group-label">算力控制台</div>
+  <div class="nav-list">
+    <button class="nav-item active" data-tab="market">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>算力市场 & 抢卡</span>
+      <span class="nav-badge" id="navMarketCnt">0</span>
+    </button>
+    <button class="nav-item" data-tab="instances">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="6" rx="1.5"/><rect x="2" y="14" width="20" height="6" rx="1.5"/><circle cx="6" cy="7" r="1"/><circle cx="6" cy="17" r="1"/></svg>
+      <span>容器实例 & SSH</span>
+      <span class="nav-badge" id="navInstCnt">0</span>
+    </button>
+    <button class="nav-item" data-tab="tasks">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      <span>抢卡任务中心</span>
+      <span class="nav-badge" id="navTaskCnt">0</span>
+    </button>
+    <button class="nav-item" data-tab="images">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+      <span>我的镜像 & 社区</span>
+      <span class="nav-badge" id="navImgCnt">0</span>
+    </button>
+    <button class="nav-item" data-tab="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>守护设置 & API接口</span>
+    </button>
+  </div>
+
+  <div class="sidebar-footer">
+    <div class="sys-stat"><span>进程内存</span><b id="sysMem">-</b></div>
+    <div class="sys-stat"><span>累计接口流量</span><b id="sysNet">-</b></div>
+    <div class="sys-stat"><span>守护最近巡检</span><b id="sysSweep">-</b></div>
+    <button class="sm" style="margin-top:3px;background:rgba(255,255,255,0.08);border-color:rgba(255,255,255,0.14);color:#e2e8f0" onclick="testNotify()">🔔 测试抢到弹窗</button>
+  </div>
+</aside>
+
+<!-- ==================== 右侧工作区 ==================== -->
+<div class="main-area">
+  <header class="topbar">
+    <div class="page-heading">
+      <span id="pageTitle">算力市场 & 抢卡</span>
+      <span class="scan-status-pill" id="scanPill">
+        <span class="dot" id="scanDot"></span>
+        <span id="scanStatusTxt">空闲省流待命</span>
+      </span>
+    </div>
+
+    <div class="topbar-right">
+      <div class="top-chip" id="subWalletChip">
+        <span>子账号额度</span>
+        <b class="money" id="subWallet">-</b>
+      </div>
+      <div class="top-chip" title="所属主账号可用余额">
+        <span>主账号余额</span>
+        <b id="mainWallet">-</b>
+      </div>
+      <div class="top-chip">
+        <span id="apiDot" class="dot err"></span>
+        <span id="apiMsg">连接中…</span>
+      </div>
+      <button class="top-chip acct-btn" id="acctBtn" title="点击切换登录的 AutoDL 子账号">
+        <span>👤</span>
+        <b id="acctName">-</b>
+        <span class="muted">切换</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="content">
+
+    <!-- ==================== TAB 1: 算力市场 & 多卡抢机 ==================== -->
+    <section class="tab-pane active" id="pane-market">
+
+      <!-- 活跃抢卡任务提示横条 -->
+      <div class="active-tasks-strip" id="activeTasksStrip" style="display:none">
+        <div class="strip-head">
+          <div style="font-weight:700;color:#1e40af;display:flex;align-items:center;gap:8px">
+            <span class="dot pulse"></span>
+            <span id="stripSummary">后台正在监测抢卡中</span>
+          </div>
+          <button class="sm ghost" onclick="switchTab('tasks')">管理全部任务 →</button>
+        </div>
+        <div id="stripList" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+
+      <!-- AutoDL 风格完整筛选与创建面板 -->
+      <div class="card">
+        <div class="filter-matrix">
+          <!-- 1. 计费方式 -->
+          <div class="f-row">
+            <div class="f-label">计费方式</div>
+            <div class="f-body" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <div class="pill-list" id="chargeTypePills">
+                <span class="f-pill active" data-ct="payg" onclick="setMarketChargeType('payg')">按量计费</span>
+                <span class="f-pill" data-ct="daily" onclick="setMarketChargeType('daily')">包日</span>
+                <span class="f-pill" data-ct="weekly" onclick="setMarketChargeType('weekly')">包周</span>
+                <span class="f-pill" data-ct="monthly" onclick="setMarketChargeType('monthly')">包月</span>
+              </div>
+              <span class="muted" id="chargeHintTxt">按秒计费，关机停收算力费 · 支持挂单多卡秒抢与智能空闲关机守护</span>
+            </div>
+          </div>
+
+          <!-- 2. 地区节点 -->
+          <div class="f-row">
+            <div class="f-label">地区节点</div>
+            <div class="f-body">
+              <div class="pill-list" id="regionPills"></div>
+            </div>
+          </div>
+
+          <!-- 3. GPU 类型 (默认不勾选任何 4090/4090D) -->
+          <div class="f-row">
+            <div class="f-label">GPU 类型<div class="muted" style="font-weight:400;font-size:11px">自由多选</div></div>
+            <div class="f-body">
+              <div class="gpu-series-bar">
+                <button class="series-tab active" data-grp="all">全部系列</button>
+                <button class="series-tab" data-grp="flagship">旗舰 50 / 40 系</button>
+                <button class="series-tab" data-grp="consumer">性价比 30 / 20 系</button>
+                <button class="series-tab" data-grp="datacenter">数据中心 A / H / PRO</button>
+                <button class="series-tab" data-grp="vgpu">vGPU 大显存</button>
+                <span style="color:#cbd5e1;margin:0 2px">|</span>
+                <button class="preset-link" id="browseAllGpuBtn" onclick="clearGpuSelection()">📋 全部卡型(仅浏览)</button>
+                <button class="preset-link" onclick="selectAllGpusMode()">🌐 不限卡型抢卡</button>
+                <button class="preset-link" onclick="selectGpuPreset(['RTX 5090','RTX 5090 D'])">🚀 5090系</button>
+                <button class="preset-link" onclick="selectGpuPreset(['RTX 3090','RTX 3080 Ti','RTX 3080x2'])">💡 30系性价比</button>
+                <button class="preset-link" onclick="selectGpuPreset(['A800-80GB','A800-80GB-NVLink','H800','H20-NVLink','RTX PRO 6000'])">💎 80G+大显存</button>
+                <button class="preset-link" onclick="promptCustomGpu()">+ 自定义卡型</button>
+              </div>
+
+              <div class="gpu-grid" id="gpuGrid"></div>
+              <div class="selected-order-bar" id="selectedOrderBar"></div>
+            </div>
+          </div>
+
+          <!-- 4. GPU 数量 -->
+          <div class="f-row">
+            <div class="f-label">GPU 数量</div>
+            <div class="f-body">
+              <div class="pill-list" id="gpuNumPills">
+                <span class="f-pill num-pill active" data-n="1">1</span>
+                <span class="f-pill num-pill" data-n="2">2</span>
+                <span class="f-pill num-pill" data-n="3">3</span>
+                <span class="f-pill num-pill" data-n="4">4</span>
+                <span class="f-pill num-pill" data-n="6">6</span>
+                <span class="f-pill num-pill" data-n="8">8</span>
+                <span class="muted" style="margin-left:4px">自定义</span>
+                <input type="number" id="grabNum" value="1" min="1" max="16" style="width:64px">
+                <span class="muted">张卡 / 实例（自动校验主机 BaseN 起租 / UnitN 整租规则）</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. 硬盘容量与网盘挂载 -->
+          <div class="f-row">
+            <div class="f-label">硬盘与存储</div>
+            <div class="f-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="meta-tag green">系统盘 30GB 免费</span>
+              <span class="meta-tag blue">数据盘 (/root/autodl-tmp) 50GB 免费</span>
+              <span style="color:#cbd5e1">|</span>
+              <span style="font-size:12.5px;color:var(--text-sec);font-weight:600">扩容数据盘:</span>
+              <div class="pill-list" id="diskPresetPills">
+                <span class="f-pill active" data-dg="0" onclick="setGrabExpandDisk(0)">不扩容 (0G)</span>
+                <span class="f-pill" data-dg="50" onclick="setGrabExpandDisk(50)">+50G</span>
+                <span class="f-pill" data-dg="100" onclick="setGrabExpandDisk(100)">+100G</span>
+                <span class="f-pill" data-dg="200" onclick="setGrabExpandDisk(200)">+200G</span>
+                <span class="f-pill" data-dg="500" onclick="setGrabExpandDisk(500)">+500G</span>
+              </div>
+              <input type="number" id="grabExpandDiskGb" value="0" min="0" max="10000" step="10" style="width:82px" oninput="onGrabDiskInput()">
+              <span class="muted" id="grabDiskCostHint">GB（不付费扩容，仅使用 50GB 免费空间）</span>
+              <label style="margin-left:8px;display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer;color:var(--text-sec)">
+                <input type="checkbox" id="chkMountNetDisk" onchange="renderMarketList()">
+                <span>要求支持挂载 AutoDL 网盘</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 6. 镜像选择 (基础镜像 / 我的私有镜像 / 社区镜像) & 抢卡控制栏 -->
+          <div class="f-row">
+            <div class="f-label">镜像与策略</div>
+            <div class="f-body" style="display:flex;flex-direction:column;gap:9px">
+              <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+                <div class="img-type-tabs" id="grabImgTypeTabs">
+                  <button class="img-type-btn active" data-it="base" onclick="setGrabImgType('base')">官方基础镜像</button>
+                  <button class="img-type-btn" data-it="private" onclick="setGrabImgType('private')">我的私有镜像</button>
+                  <button class="img-type-btn" data-it="cg" onclick="setGrabImgType('cg')">CodeWithGPU 社区镜像</button>
+                </div>
+
+                <!-- 基础镜像框架过滤 -->
+                <div class="pill-list" id="fwTabs">
+                  <button class="series-tab active" data-fw="all">全部</button>
+                  <button class="series-tab" data-fw="PyTorch">PyTorch</button>
+                  <button class="series-tab" data-fw="TensorFlow">TensorFlow</button>
+                  <button class="series-tab" data-fw="Miniconda">Miniconda</button>
+                  <button class="series-tab" data-fw="Ubuntu">Ubuntu</button>
+                </div>
+
+                <!-- 社区镜像搜索框 -->
+                <div id="grabCgSearchWrap" style="display:none;align-items:center;gap:5px">
+                  <input type="text" id="grabCgQuery" placeholder="输入社区镜像名/作者如 ComfyUI, vllm…" style="width:210px" onkeydown="if(event.key==='Enter')searchCgForGrab()">
+                  <button class="sm" onclick="searchCgForGrab()">搜索社区镜像</button>
+                </div>
+
+                <select id="grabImg" style="min-width:290px;max-width:480px;flex:1"></select>
+                <button class="sm ghost" onclick="refreshAllImagesNow()" title="同步最新基础镜像与私有镜像">↻ 刷新镜像</button>
+              </div>
+
+              <div class="action-bar">
+                <div class="ctrl-group">
+                  <label>多卡优先级</label>
+                  <select id="preferOrder">
+                    <option value="gpu_order">按勾选卡型顺序优先</option>
+                    <option value="price">最低单价优先</option>
+                  </select>
+                </div>
+                <div class="ctrl-group">
+                  <label>单卡限价</label>
+                  <input type="number" id="maxPrice" step="0.1" min="0" placeholder="不限 ¥/时" style="width:98px" oninput="renderMarketList()">
+                </div>
+                <div class="ctrl-group">
+                  <label>实例备注名</label>
+                  <input type="text" id="grabName" placeholder="留空自动命名" style="width:126px">
+                </div>
+                <div class="ctrl-group" onclick="toggleGrabGuard()" title="开启后：SSH 检测首个 GPU 任务完成并连续空闲满设定时间后自动关机；没跑过 GPU 任务绝不关机">
+                  <span class="switch on" id="grabGuardSw"></span>
+                  <span>关机守护</span>
+                </div>
+
+                <div style="margin-left:auto;display:flex;gap:9px;align-items:center">
+                  <button id="scanNowBtn" onclick="manualScan()">🔄 刷新现货市场</button>
+                  <button class="grab-cta" id="grabGoBtn" onclick="createGrabTask()">⚡ 挂上自动抢卡任务</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 算力市场现货主机列表 -->
+      <div class="card">
+        <div class="market-toolbar">
+          <div class="card-title">
+            <span>算力市场现货主机</span>
+            <span class="muted" style="font-weight:400" id="marketSummaryTxt">默认不选任何特定卡型；点击「刷新现货市场」可拉取全部在售机器</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:var(--text-sec)">
+              <input type="checkbox" id="chkEnoughCards" onchange="renderMarketList()">
+              <span>仅看满足 <b id="enoughNumLbl">1</b> 卡起租规则的主机</span>
+            </label>
+            <input type="text" id="marketSearch" placeholder="搜索机器别名 / ID / CPU / 型号…" style="width:195px" oninput="renderMarketList()">
+            <select id="marketSort" onchange="renderMarketList()">
+              <option value="recommend">推荐排序 (空闲多 + 低价)</option>
+              <option value="price_asc">价格：从低到高</option>
+              <option value="idle_desc">空闲卡数：从多到少</option>
+              <option value="disk_desc">可扩容硬盘：从大到小</option>
+              <option value="vram_desc">单卡显存：从大到小</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="hostList" class="host-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 容器实例 & SSH & 硬盘管理 ==================== -->
+    <section class="tab-pane" id="pane-instances">
+      <div id="lowBalanceBanner" class="alert-banner" style="display:none"></div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">容器实例总数</div>
+          <div class="stat-val" id="stTotalInst">0</div>
+          <div class="stat-sub" id="stInstUpd">最近同步: -</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">运行计费中</div>
+          <div class="stat-val" style="color:var(--green)" id="stRunInst">0</div>
+          <div class="stat-sub">实时总计费率: <b style="color:var(--orange-warm)" id="stBurnRate">¥0.00 / 时</b></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">智能关机守护生效中</div>
+          <div class="stat-val" style="color:var(--primary)" id="stGuardInst">0</div>
+          <div class="stat-sub">跑完首个 GPU 任务空闲后自动关机</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">当前子账号可用额度</div>
+          <div class="stat-val" style="color:var(--orange-warm)" id="stSubBal">-</div>
+          <div class="stat-sub" id="stSubConsumed">累计消费: -</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">
+              <span>我的容器实例</span>
+              <span class="muted" style="font-weight:400">支持 SSH 复制指令/密码、本地终端直连、内置 SSH 终端、无卡开机、在线扩容/缩容数据盘、升降配、克隆与保存镜像</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="instSearch" placeholder="筛选备注名 / 主机 / UUID / GPU…" style="width:200px" oninput="renderInstances()">
+            <button onclick="refreshInstancesNow()">🔄 同步实例与余额</button>
+            <button class="primary" onclick="switchTab('market')">+ 创建新实例</button>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>实例名称 / 地区主机</th>
+                <th>状态 / 释放提醒</th>
+                <th>规格与镜像</th>
+                <th>本地磁盘 (系统盘 / 数据盘)</th>
+                <th>计费与定时关机</th>
+                <th>SSH 实例 & 快捷工具</th>
+                <th>智能关机守护</th>
+                <th>实例操作</th>
+              </tr>
+            </thead>
+            <tbody id="instRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 抢卡任务中心 ==================== -->
+    <section class="tab-pane" id="pane-tasks">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">多卡并行抢机任务队列</div>
+            <div class="muted" style="margin-top:2px">
+              无等待任务时 0 后台卡市请求；有等待任务时每 15 秒扫描并校验卡型、扩容数据盘容量、起租规则，下单前二次全表复核。
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button onclick="clearStoppedTasks()">🧹 清理已停止任务</button>
+            <button class="primary" onclick="switchTab('market')">+ 新建抢卡任务</button>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>任务 ID</th>
+                <th>状态</th>
+                <th>目标卡型 (优先级)</th>
+                <th>地区 & 存储/镜像配置</th>
+                <th>需求卡数</th>
+                <th>关机守护</th>
+                <th>尝试次数</th>
+                <th>最新动态 / 命中实例</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="taskRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: 我的镜像 & 社区镜像 ==================== -->
+    <section class="tab-pane" id="pane-images">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">私有镜像总数</div>
+          <div class="stat-val" id="stPrivImgCnt">0</div>
+          <div class="stat-sub">支持关机实例一键保存为私有镜像</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">当前镜像存储占用</div>
+          <div class="stat-val" id="stImgCurGb">0 GB</div>
+          <div class="stat-sub" id="stImgFreeSub">免费额度: - GB</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">超额付费存储容量</div>
+          <div class="stat-val" style="color:var(--orange-warm)" id="stImgPayGb">0 GB</div>
+          <div class="stat-sub">及时清理无用历史镜像可节省存储费</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="img-type-tabs">
+              <button class="img-type-btn active" id="tabBtnPrivImg" onclick="switchImageMgmtSub('private')">我的私有镜像</button>
+              <button class="img-type-btn" id="tabBtnCgImg" onclick="switchImageMgmtSub('cg')">CodeWithGPU 社区镜像</button>
+            </div>
+            <span class="muted">点击「去创建/抢卡」可将所选镜像直接带入算力市场与抢卡面板</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <div id="cgMgmtSearchBox" style="display:none;gap:6px;align-items:center">
+              <input type="text" id="cgMgmtInput" placeholder="搜索社区镜像如 sd-webui, ComfyUI, llama…" style="width:230px" onkeydown="if(event.key==='Enter')searchCgMgmt()">
+              <button class="primary" onclick="searchCgMgmt()">🔍 搜索</button>
+            </div>
+            <button onclick="refreshPrivateImagesNow()">🔄 刷新私有镜像与配额</button>
+          </div>
+        </div>
+
+        <div id="privImgSection" style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>镜像名称 / ID</th>
+                <th>状态</th>
+                <th>镜像大小</th>
+                <th>环境信息 (框架 / Python / CUDA)</th>
+                <th>来源 / 缓存节点</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="privImgRows"></tbody>
+          </table>
+        </div>
+
+        <div id="cgImgSection" style="display:none;overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>社区镜像描述 / UUID</th>
+                <th>作者</th>
+                <th>环境框架 & CUDA</th>
+                <th>大小 / 复现热度</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="cgImgRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: 守护设置 & 开放 API 接口 & 运行日志 ==================== -->
+    <section class="tab-pane" id="pane-settings">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">智能关机守护策略参数</div>
+            <div class="muted" style="margin-top:2px">
+              状态机：等待首个 GPU 任务（绝不误关机） → 检测到 GPU 任务运行 → 任务结束进入连续空闲确认 → 满设定分钟自动关机（仅按量计费实例）。
+            </div>
+          </div>
+          <button class="primary" onclick="saveGuardSettings()">💾 保存守护参数</button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:6px">
+          <div>
+            <div class="muted" style="margin-bottom:4px">任务完成后空闲确认时长 (分钟)</div>
+            <input type="number" id="cfgIdleMin" min="1" max="1440" value="15" style="width:100%">
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px">SSH 守护巡检间隔 (秒, ≥30)</div>
+            <input type="number" id="cfgInterval" min="30" max="3600" value="60" style="width:100%">
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px">GPU 忙碌利用率阈值 (%)</div>
+            <input type="number" id="cfgGpuUtil" min="1" max="100" value="10" style="width:100%">
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px">GPU 忙碌显存阈值 (MiB)</div>
+            <input type="number" id="cfgGpuMem" min="100" max="80000" value="1000" style="width:100%">
+          </div>
+        </div>
+      </div>
+
+      <!-- 本地开放 REST API 接口与在线调试器 -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">
+              <span>开放本地 REST API 接口目录 & 在线调试台</span>
+              <span class="st-badge waiting" id="apiBaseUrlBadge">http://127.0.0.1:8765</span>
+            </div>
+            <div class="muted" style="margin-top:2px">
+              所有算力市场、抢卡、实例电源、SSH 终端执行、在线硬盘扩缩容及通用子账号透传 (`POST /api/autodl/call`) 均已标准化暴露，可供 Python / Shell / 外部自动化直接调用。
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="apiFilterInput" placeholder="过滤接口路径或说明…" style="width:180px" oninput="renderApiCatalog()">
+            <button onclick="loadApiCatalog(true)">↻ 刷新接口目录</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start">
+          <div style="max-height:310px;overflow-y:auto;border:1px solid var(--border);border-radius:8px">
+            <table>
+              <thead>
+                <tr><th>方法</th><th>接口路径</th><th>功能说明</th><th>调试</th></tr>
+              </thead>
+              <tbody id="apiCatalogRows"></tbody>
+            </table>
+          </div>
+
+          <div style="border:1px solid var(--border);border-radius:8px;padding:11px 13px;background:#f8fafc">
+            <div style="font-weight:700;margin-bottom:7px;display:flex;justify-content:space-between;align-items:center">
+              <span>API 快速调试器</span>
+              <button class="xs ghost" onclick="copyCurlExample()">复制 cURL 命令</button>
+            </div>
+            <div style="display:flex;gap:6px;margin-bottom:7px">
+              <select id="dbgMethod" style="width:82px">
+                <option value="GET">GET</option>
+                <option value="POST" selected>POST</option>
+              </select>
+              <input type="text" id="dbgPath" value="/api/endpoints" style="flex:1;font-family:Consolas,monospace">
+              <button class="primary sm" onclick="runApiDebug()">发送请求</button>
+            </div>
+            <textarea id="dbgBody" rows="4" style="width:100%;font-family:Consolas,monospace;font-size:11.8px;margin-bottom:7px" placeholder='JSON 请求体，如 {"method":"GET","path":"/api/v1/wallet/balance"}'>{}</textarea>
+            <pre id="dbgOut" style="background:#0f172a;color:#a7f3d0;padding:8px 10px;border-radius:6px;max-height:155px;overflow:auto;font:11.5px/1.45 Consolas,monospace">点击左侧任意接口「填入」或直接点「发送请求」查看 JSON 响应</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">实时运行事件日志</div>
+          <div class="pill-list" id="logFilterTabs">
+            <button class="series-tab active" data-lf="all">全部</button>
+            <button class="series-tab" data-lf="grab">抢卡</button>
+            <button class="series-tab" data-lf="rent">租用</button>
+            <button class="series-tab" data-lf="watch">守护巡检</button>
+            <button class="series-tab" data-lf="power">电源操作</button>
+            <button class="series-tab" data-lf="error">错误警告</button>
+          </div>
+        </div>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ==================== 1. 现货主机创建/立即租用弹窗 (支持计费切换 + 扩容硬盘 + 三类镜像) ==================== -->
+<div class="mask" id="rentMask">
+  <div class="modal wide">
+    <h3>
+      <span>创建实例 · <span id="rentTitle" style="color:var(--primary)"></span></span>
+      <button class="sm ghost" onclick="closeRent()">✕</button>
+    </h3>
+    <div id="rentSpecSummary" class="info-box"></div>
+
+    <div class="field">
+      <label>计费方式</label>
+      <div class="pill-list" id="rentChargePills"></div>
+    </div>
+    <div class="field" id="rentDurationField" style="display:none">
+      <label id="rentDurationLbl">购买时长</label>
+      <input type="number" id="rentDuration" value="1" min="1" max="36" oninput="updateRentPrice()">
+    </div>
+    <div class="field">
+      <label>租用 GPU 数</label>
+      <select id="rentNum" onchange="updateRentPrice()"></select>
+    </div>
+    <div class="field">
+      <label>扩容数据盘</label>
+      <div style="flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="meta-tag blue">免费 50GB</span>
+        <span>+ 付费扩容</span>
+        <input type="number" id="rentExpandDisk" value="0" min="0" step="10" style="width:95px" oninput="updateRentPrice()">
+        <span class="muted" id="rentDiskLimitTxt">GB</span>
+      </div>
+    </div>
+    <div class="field">
+      <label>镜像类型</label>
+      <div class="img-type-tabs" id="rentImgTypeTabs">
+        <button class="img-type-btn active" data-rit="base" onclick="setRentImgType('base')">官方基础镜像</button>
+        <button class="img-type-btn" data-rit="private" onclick="setRentImgType('private')">我的私有镜像</button>
+        <button class="img-type-btn" data-rit="cg" onclick="setRentImgType('cg')">社区镜像</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>选择镜像</label>
+      <select id="rentImg"></select>
+    </div>
+    <div class="field">
+      <label>实例备注名</label>
+      <input type="text" id="rentName" placeholder="留空自动命名">
+    </div>
+    <div class="field" id="rentGuardField">
+      <label>关机守护</label>
+      <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;color:var(--text)">
+        <input type="checkbox" id="rentGuard" checked>
+        <span>开启自动关机守护（跑完首个 GPU 任务空闲后自动关机，仅按量生效）</span>
+      </label>
+    </div>
+    <div class="price-box" id="rentPriceBox"></div>
+    <div id="rentMsg" class="muted" style="min-height:1.2em"></div>
+    <div class="btns">
+      <button onclick="closeRent()">取消</button>
+      <button class="rent-btn" id="rentGoBtn" onclick="submitRent()">确认创建实例</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 2. 内置 Web SSH 快捷命令终端弹窗 ==================== -->
+<div class="mask" id="sshTermMask">
+  <div class="modal wide">
+    <h3>
+      <span>⌨️ SSH 快捷终端 · <span id="sshTermTitle" style="color:var(--primary)"></span></span>
+      <div style="display:flex;gap:6px">
+        <button class="sm" onclick="copySshCmdFromTerm()">📋 复制登录命令</button>
+        <button class="sm" onclick="copySshPwdFromTerm()">🔑 复制密码</button>
+        <button class="sm primary" onclick="launchLocalSshFromTerm()">🖥 拉起本地终端窗口</button>
+        <button class="sm ghost" onclick="closeSshTerm()">✕</button>
+      </div>
+    </h3>
+    <div class="pill-list" style="margin-bottom:9px">
+      <span class="muted">快捷预设:</span>
+      <button class="xs" onclick="runSshPreset('nvidia-smi')">nvidia-smi</button>
+      <button class="xs" onclick="runSshPreset('df -h')">df -h (磁盘挂载容量)</button>
+      <button class="xs" onclick="runSshPreset('free -h && lscpu | head -n 15')">free -h (内存/CPU)</button>
+      <button class="xs" onclick="runSshPreset('ls -lah /root/autodl-tmp')">查看数据盘 /root/autodl-tmp</button>
+      <button class="xs" onclick="runSshPreset('ps -ef | grep -E \"python|torch|train\" | grep -v grep || echo \"当前无运行中的 Python 进程\"')">查看 Python 训练进程</button>
+      <button class="xs" onclick="clearSshTermOut()">清屏</button>
+    </div>
+    <div id="sshTermOut" class="ssh-term-out">连接就绪。点击上方预设按钮或在下方输入任意 Linux 命令执行（基于内置 russh 加密通道）。</div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <input type="text" id="sshCmdInput" placeholder="输入要在实例内执行的 Shell 命令，如 nvidia-smi 或 du -sh /root/autodl-tmp/* ，按回车发送" style="flex:1;font-family:Consolas,monospace" onkeydown="if(event.key==='Enter')execSshInput()">
+      <button class="primary" id="sshExecBtn" onclick="execSshInput()">▶ 执行命令</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 3. 数据盘在线扩容 / 缩容弹窗 ==================== -->
+<div class="mask" id="diskMask">
+  <div class="modal">
+    <h3>
+      <span id="diskModalTitle">数据盘在线扩容 / 缩容</span>
+      <button class="sm ghost" onclick="closeDiskModal()">✕</button>
+    </h3>
+    <div class="info-box" id="diskModalInfo">正在读取实例实时快照与配额…</div>
+    <div class="field">
+      <label>操作类型</label>
+      <div class="img-type-tabs">
+        <button class="img-type-btn active" id="diskTabExpand" onclick="setDiskModalMode('expand')">在线扩容 (+GB)</button>
+        <button class="img-type-btn" id="diskTabShrink" onclick="setDiskModalMode('shrink')">缩容退费 (-GB)</button>
+      </div>
+    </div>
+    <div class="field">
+      <label id="diskChangeLbl">增加容量(GB)</label>
+      <input type="number" id="diskChangeGb" value="50" min="1" step="10" oninput="debouncedDiskPreview()">
+    </div>
+    <div class="price-box" id="diskPreviewBox">输入变更 GB 数以计算官方实时日费与最大可扩缩额度…</div>
+    <div class="btns">
+      <button onclick="closeDiskModal()">取消</button>
+      <button class="primary" id="diskSubmitBtn" onclick="submitDiskChange()">确认变更数据盘</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 4. 实例更多运维操作中心弹窗 ==================== -->
+<div class="mask" id="opsMask">
+  <div class="modal wide">
+    <h3>
+      <span>⚙️ 实例全功能运维 · <span id="opsInstTitle" style="color:var(--primary)"></span></span>
+      <button class="sm ghost" onclick="closeOpsModal()">✕</button>
+    </h3>
+    <div id="opsInstStatusHint" class="info-box"></div>
+    <div class="ops-grid" id="opsTileGrid"></div>
+    <div id="opsSubForm" style="display:none;margin-top:14px;padding-top:13px;border-top:1px solid var(--border)"></div>
+  </div>
+</div>
+
+<!-- ==================== 5. 实例详情 / 实时资源监控弹窗 ==================== -->
+<div class="mask" id="inspectMask">
+  <div class="modal wide">
+    <h3>
+      <span id="inspectTitle">实例详情与监控</span>
+      <button class="sm ghost" onclick="closeInspectModal()">✕</button>
+    </h3>
+    <div id="inspectBody"></div>
+    <div class="btns">
+      <button id="inspectRefreshBtn" style="display:none" onclick="refreshMonitorModal()">↻ 刷新实时监控</button>
+      <button class="primary" onclick="closeInspectModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 6. 切换子账号弹窗 ==================== -->
+<div class="mask" id="acctMask">
+  <div class="modal">
+    <h3>切换 AutoDL 子账号</h3>
+    <p class="muted" style="margin-bottom:13px">输入完整子账号如 <code>user@domain</code>，或只输前缀自动补全当前主账号域名后缀。</p>
+    <div class="field">
+      <label>子账号名</label>
+      <input type="text" id="acctInput" list="acctList" placeholder="如 subuser@your_main_id">
+      <datalist id="acctList"></datalist>
+    </div>
+    <div class="field">
+      <label>登录密码</label>
+      <input type="password" id="acctPw" placeholder="输入该子账号密码" onkeydown="if(event.key==='Enter')submitLogin()">
+    </div>
+    <div id="acctMsg" style="min-height:1.3em;font-size:12.5px;margin-top:4px"></div>
+    <div class="btns">
+      <button onclick="closeAcct()">取消</button>
+      <button class="primary" id="acctGoBtn" onclick="submitLogin()">验证并切换</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 7. 通用确认 / 输入弹窗 ==================== -->
+<div class="mask" id="askMask">
+  <div class="modal">
+    <h3 id="askTitle">请确认操作</h3>
+    <p id="askText" style="white-space:pre-line;margin:6px 0 13px;color:var(--text-sec);line-height:1.6"></p>
+    <div id="askInputWrap" style="display:none;margin-bottom:13px">
+      <input type="text" id="askInput" style="width:100%">
+    </div>
+    <div class="btns">
+      <button id="askNo">取消</button>
+      <button class="primary" id="askYes">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const yuan = v => "¥" + Number(v || 0).toFixed(2);
+
+let st = null;
+let metrics = null;
+let apiCatalog = null;
+let rentCtx = null;
+let sshTermUuid = "";
+let diskCtx = { uuid: "", mode: "expand", maxExpandGb: null, maxShrinkGb: null };
+let opsInstUuid = "";
+let monitorUuid = "";
+let cfgLoadedOnce = false;
+let fastPollTimer = null;
+
+// UI 状态：严禁默认勾选 RTX 4090 / 4090D，初始为空数组（浏览全部卡型；抢卡时须由用户自行勾选）
+const ui = {
+  tab: "market",
+  chargeType: "payg",
+  allRegions: true,
+  regions: new Set(),
+  allGpus: false,
+  selectedGpus: [],
+  gpuGroup: "all",
+  grabImgType: "base", // base | private | cg
+  fwFilter: "all",
+  grabGuard: true,
+  rentChargeType: "payg",
+  rentImgType: "base",
+  imgMgmtSub: "private",
+  cgSearchResults: [],
+  logFilter: "all",
+};
+
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body || {})
+  });
+  return r.json();
+}
+
+function toast(text, ms = 4200) {
+  const t = $("toast");
+  t.textContent = text;
+  t.style.display = "block";
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => t.style.display = "none", ms);
+}
+
+function ask(msg, title = "请确认操作") {
+  return new Promise(res => {
+    $("askTitle").textContent = title;
+    $("askText").textContent = msg;
+    $("askInputWrap").style.display = "none";
+    $("askMask").classList.add("show");
+    const done = v => { $("askMask").classList.remove("show"); cleanup(); res(v); };
+    const y = () => done(true), n = () => done(false);
+    function cleanup() {
+      $("askYes").removeEventListener("click", y);
+      $("askNo").removeEventListener("click", n);
+    }
+    $("askYes").addEventListener("click", y);
+    $("askNo").addEventListener("click", n);
+  });
+}
+
+function promptBox(msg, placeholder = "", title = "输入内容", initialVal = "") {
+  return new Promise(res => {
+    $("askTitle").textContent = title;
+    $("askText").textContent = msg;
+    $("askInputWrap").style.display = "block";
+    $("askInput").value = initialVal;
+    $("askInput").placeholder = placeholder;
+    $("askMask").classList.add("show");
+    setTimeout(() => { $("askInput").focus(); $("askInput").select(); }, 40);
+    const done = v => { $("askMask").classList.remove("show"); cleanup(); res(v); };
+    const y = () => done($("askInput").value.trim()), n = () => done(null);
+    const kd = e => { if (e.key === "Enter") y(); else if (e.key === "Escape") n(); };
+    function cleanup() {
+      $("askYes").removeEventListener("click", y);
+      $("askNo").removeEventListener("click", n);
+      $("askInput").removeEventListener("keydown", kd);
+    }
+    $("askYes").addEventListener("click", y);
+    $("askNo").addEventListener("click", n);
+    $("askInput").addEventListener("keydown", kd);
+  });
+}
+
+async function copyText(txt, label = "内容") {
+  if (!txt) { toast("暂无可复制的" + label); return; }
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast("✓ 已复制" + label + "到剪贴板", 2800);
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = txt;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    toast("✓ 已复制" + label + "到剪贴板", 2800);
+  }
+}
+
+/* ==================== 导航切换 ==================== */
+const tabTitles = {
+  market: "算力市场 & 多卡抢机",
+  instances: "容器实例 & SSH & 硬盘管理",
+  tasks: "抢卡任务中心",
+  images: "我的镜像 & 社区镜像管理",
+  settings: "守护设置 & 本地开放 REST API"
+};
+function switchTab(tab) {
+  ui.tab = tab;
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("active", p.id === "pane-" + tab));
+  $("pageTitle").textContent = tabTitles[tab] || "算力市场";
+  if (tab === "settings" && !apiCatalog) loadApiCatalog(false);
+}
+document.querySelectorAll(".nav-item").forEach(b => {
+  b.addEventListener("click", () => switchTab(b.dataset.tab));
+});
+
+/* ==================== 计费方式、地区、GPU 多选 (无默认 4090) ==================== */
+function setMarketChargeType(ct) {
+  ui.chargeType = ct;
+  document.querySelectorAll("#chargeTypePills .f-pill").forEach(p => p.classList.toggle("active", p.dataset.ct === ct));
+  const hints = {
+    payg: "按秒计费，关机停收算力费 · 支持挂单多卡秒抢与智能空闲关机守护",
+    daily: "包日预付费优惠 · 点击「刷新现货市场」拉取支持包日的主机并可直接下单",
+    weekly: "包周预付费折扣 · 点击「刷新现货市场」拉取支持包周的主机并可直接下单",
+    monthly: "包月长期租用优惠 · 点击「刷新现货市场」拉取支持包月的主机并可直接下单"
+  };
+  $("chargeHintTxt").textContent = hints[ct] || "";
+  renderMarketList();
+}
+
+function getRegionsCatalog() {
+  const cat = (st && st.regions_catalog) ? [...st.regions_catalog] : [];
+  const list = (st && st.market && st.market.list) || [];
+  list.forEach(m => {
+    if (m.region_sign && !cat.some(r => r.sign === m.region_sign)) {
+      cat.push({sign: m.region_sign, name: m.region || m.region_sign, dc: ""});
+    }
+  });
+  return cat;
+}
+
+function regionLabel(sign) {
+  const cat = getRegionsCatalog();
+  const r = cat.find(x => x.sign === sign);
+  const name = r ? r.name : sign;
+  const dup = cat.some(x => x.name === name && x.sign !== sign);
+  if (!dup) return name;
+  const tail = sign.includes("-") ? sign.split("-").pop() : sign;
+  return name + "·" + tail;
+}
+
+function toggleRegion(sign) {
+  if (sign !== "all") {
+    const r = getRegionsCatalog().find(x => x.sign === sign);
+    if (r && r.forbidden) {
+      toast(`当前子账号非企业认证账号，无权访问「${regionLabel(sign)}」（可切换企业子账号后使用）`, 4200);
+      return;
+    }
+  }
+  if (sign === "all") {
+    ui.allRegions = true;
+    ui.regions.clear();
+  } else {
+    if (ui.allRegions) {
+      ui.allRegions = false;
+      ui.regions.clear();
+      ui.regions.add(sign);
+    } else {
+      if (ui.regions.has(sign)) ui.regions.delete(sign);
+      else ui.regions.add(sign);
+      if (ui.regions.size === 0) ui.allRegions = true;
+    }
+  }
+  renderRegions();
+  renderMarketList();
+}
+
+function renderRegions() {
+  const cat = getRegionsCatalog();
+  const list = (st && st.market && st.market.list) || [];
+  const idleByRegion = {};
+  list.forEach(m => {
+    idleByRegion[m.region_sign] = (idleByRegion[m.region_sign] || 0) + (m.idle || 0);
+  });
+  const totalIdle = list.reduce((a, b) => a + (b.idle || 0), 0);
+
+  let html = `<span class="f-pill ${ui.allRegions ? 'active' : ''}" onclick="toggleRegion('all')">全部地区${totalIdle ? ` <span class="sub-cnt has">${totalIdle}卡</span>` : ''}</span>`;
+  cat.forEach(r => {
+    const active = !ui.allRegions && ui.regions.has(r.sign);
+    const cnt = idleByRegion[r.sign] || 0;
+    const lockStyle = r.forbidden ? 'style="opacity:0.55;border-style:dashed" title="当前登录子账号无企业专区访问权限"' : '';
+    const entTag = r.visible === 'enterprise' ? `<span class="sub-cnt">${r.forbidden ? '企业限' : '企业'}</span>` : '';
+    html += `<span class="f-pill ${active ? 'active' : ''}" ${lockStyle} onclick="toggleRegion('${esc(r.sign)}')">${esc(regionLabel(r.sign))}${entTag}${cnt ? ` <span class="sub-cnt has">${cnt}</span>` : ''}</span>`;
+  });
+  $("regionPills").innerHTML = html;
+}
+
+function getGpuCatalog() {
+  return (st && st.gpu_catalog && st.gpu_catalog.length) ? st.gpu_catalog : [];
+}
+
+function toggleGpu(name) {
+  ui.allGpus = false;
+  const idx = ui.selectedGpus.indexOf(name);
+  if (idx >= 0) ui.selectedGpus.splice(idx, 1);
+  else ui.selectedGpus.push(name);
+  renderGpuSelector();
+  renderMarketList();
+}
+
+function selectGpuPreset(names) {
+  ui.allGpus = false;
+  ui.selectedGpus = [...names];
+  renderGpuSelector();
+  renderMarketList();
+}
+
+function selectAllGpusMode() {
+  ui.allGpus = true;
+  ui.selectedGpus = [];
+  renderGpuSelector();
+  renderMarketList();
+}
+
+function clearGpuSelection() {
+  ui.allGpus = false;
+  ui.selectedGpus = [];
+  renderGpuSelector();
+  renderMarketList();
+}
+
+function moveGpuLeft(idx) {
+  if (idx <= 0) return;
+  const tmp = ui.selectedGpus[idx - 1];
+  ui.selectedGpus[idx - 1] = ui.selectedGpus[idx];
+  ui.selectedGpus[idx] = tmp;
+  renderGpuSelector();
+}
+
+async function promptCustomGpu() {
+  const name = await promptBox(
+    "输入 AutoDL 算力市场上的精确显卡型号名称（如 L20、L40S、RTX 5090 D），添加后可参与筛选与多卡抢机：",
+    "例如：L20",
+    "添加自定义 GPU 卡型"
+  );
+  if (!name) return;
+  const curCustom = (st && st.settings && st.settings.custom_gpus) ? [...st.settings.custom_gpus] : [];
+  if (!curCustom.includes(name)) curCustom.push(name);
+  await post("/api/settings", {custom_gpus: curCustom});
+  ui.allGpus = false;
+  if (!ui.selectedGpus.includes(name)) ui.selectedGpus.push(name);
+  await load();
+  toast(`已添加并勾选卡型: ${name}`);
+}
+
+document.querySelectorAll("#pane-market .gpu-series-bar .series-tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    ui.gpuGroup = btn.dataset.grp;
+    document.querySelectorAll("#pane-market .gpu-series-bar .series-tab").forEach(b => b.classList.toggle("active", b === btn));
+    renderGpuSelector();
+  });
+});
+
+function renderGpuSelector() {
+  const cat = getGpuCatalog();
+  const mk = (st && st.market) || {};
+  const idleMap = mk.idle_by_gpu || {};
+  const minPMap = mk.min_price_by_gpu || {};
+  const hasScanned = !!mk.updated;
+
+  const filtered = cat.filter(g => ui.gpuGroup === "all" || g.group === ui.gpuGroup || (ui.gpuGroup === "datacenter" && g.group === "other"));
+  $("gpuGrid").innerHTML = filtered.map(g => {
+    const idx = ui.selectedGpus.indexOf(g.name);
+    const active = ui.allGpus || idx >= 0;
+    const price = minPMap[g.name] != null ? minPMap[g.name] : g.ref_price;
+    const idle = idleMap[g.name];
+    let stockHtml = `<span class="gpu-stock">点击勾选</span>`;
+    if (hasScanned) {
+      if (idle > 0) stockHtml = `<span class="gpu-stock avail">现货 ${idle} 卡</span>`;
+      else {
+        const scannedSpecs = mk.scanned_specs || [];
+        const covered = scannedSpecs.length === 0 || scannedSpecs.includes(g.name);
+        stockHtml = `<span class="gpu-stock">${covered ? '0空卡·可挂抢' : '未扫·可挂抢'}</span>`;
+      }
+    }
+    return `<div class="gpu-tag ${active ? 'active' : ''}" onclick="toggleGpu('${esc(g.name)}')">
+      ${(!ui.allGpus && idx >= 0 && ui.selectedGpus.length > 1) ? `<span class="gpu-order-badge">${idx + 1}</span>` : ''}
+      <div class="gpu-tag-top">
+        <span class="gpu-tag-name" title="${esc(g.name)}">${esc(g.name)}</span>
+        ${g.vram_gb ? `<span class="gpu-vram">${g.vram_gb}GB</span>` : ''}
+      </div>
+      <div class="gpu-tag-bot">
+        <span class="gpu-price">${price > 0 ? yuan(price) + '/时起' : '按量'}</span>
+        ${stockHtml}
+      </div>
+    </div>`;
+  }).join("");
+
+  const bar = $("selectedOrderBar");
+  if (ui.allGpus) {
+    bar.innerHTML = `<b style="color:var(--primary)">🌐 已选「不限卡型抢卡」：匹配全站任意 NVIDIA x86 可租显卡</b>
+      <span class="muted">建议设置「单卡限价」以免租到高价大显存卡</span>
+      <button class="xs" style="margin-left:auto" onclick="clearGpuSelection()">取消不限卡型</button>`;
+  } else if (ui.selectedGpus.length === 0) {
+    bar.innerHTML = `<span style="color:var(--text-sec)">📋 当前未选特定卡型（市场默认展示<b>全部卡型</b>）；如需挂起自动抢卡，请点击上方勾选 1 种或多种目标显卡，或点击「🌐 不限卡型抢卡」。</span>`;
+  } else {
+    bar.innerHTML = `<span style="color:var(--text-sec);font-weight:600">已选 ${ui.selectedGpus.length} 种目标卡型（点击 ← 调整抢卡优先级）：</span>` +
+      ui.selectedGpus.map((g, i) => `<span class="order-chip">
+        <span>${i + 1}. ${esc(g)}</span>
+        ${i > 0 ? `<span class="act" title="前移优先级" onclick="moveGpuLeft(${i})">←</span>` : ''}
+        <span class="act" title="取消选择" onclick="toggleGpu('${esc(g)}')">×</span>
+      </span>`).join("") +
+      `<button class="xs ghost" style="margin-left:auto" onclick="clearGpuSelection()">清空已选</button>`;
+  }
+}
+
+/* ==================== GPU 数量 & 扩容硬盘控制 ==================== */
+document.querySelectorAll("#gpuNumPills .num-pill").forEach(p => {
+  p.addEventListener("click", () => {
+    $("grabNum").value = p.dataset.n;
+    syncNumPills();
+    renderMarketList();
+  });
+});
+$("grabNum").addEventListener("input", () => {
+  syncNumPills();
+  renderMarketList();
+});
+function syncNumPills() {
+  const v = String(Math.max(1, +$("grabNum").value || 1));
+  $("enoughNumLbl").textContent = v;
+  document.querySelectorAll("#gpuNumPills .num-pill").forEach(p => {
+    p.classList.toggle("active", p.dataset.n === v);
+  });
+}
+
+function setGrabExpandDisk(gb) {
+  $("grabExpandDiskGb").value = gb;
+  onGrabDiskInput();
+}
+function onGrabDiskInput() {
+  const gb = Math.max(0, Math.floor(+$("grabExpandDiskGb").value || 0));
+  document.querySelectorAll("#diskPresetPills .f-pill").forEach(p => {
+    p.classList.toggle("active", +p.dataset.dg === gb);
+  });
+  if (gb <= 0) {
+    $("grabDiskCostHint").textContent = "GB（不付费扩容，仅使用 50GB 免费空间）";
+  } else {
+    const estDay = (gb * 0.007).toFixed(2);
+    $("grabDiskCostHint").innerHTML = `GB（总数据盘 <b>${50 + gb}GB</b> · 预计扩容硬盘费约 <b style="color:var(--orange-warm)">¥${estDay}/日</b>，自动过滤可扩容不足 ${gb}GB 的机器）`;
+  }
+  renderMarketList();
+}
+
+/* ==================== 三类镜像选择器 (官方基础 / 我的私有 / 社区镜像) ==================== */
+function setGrabImgType(it) {
+  ui.grabImgType = it;
+  document.querySelectorAll("#grabImgTypeTabs .img-type-btn").forEach(b => b.classList.toggle("active", b.dataset.it === it));
+  $("fwTabs").style.display = it === "base" ? "flex" : "none";
+  $("grabCgSearchWrap").style.display = it === "cg" ? "inline-flex" : "none";
+  fillGrabImages();
+}
+
+document.querySelectorAll("#fwTabs .series-tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    ui.fwFilter = btn.dataset.fw;
+    document.querySelectorAll("#fwTabs .series-tab").forEach(b => b.classList.toggle("active", b === btn));
+    fillGrabImages();
+  });
+});
+
+function getSortedBaseImages(fwFilter = "all") {
+  const imgs = (st && st.images) || [];
+  const filtered = imgs.filter(x => {
+    if (fwFilter === "all") return true;
+    return String(x.framework || x.name || "").toLowerCase().includes(fwFilter.toLowerCase());
+  });
+  const list = filtered.length ? filtered : imgs;
+  return [...list].sort((a, b) => {
+    const ap = /pytorch/i.test(a.framework || "") ? 1 : 0;
+    const bp = /pytorch/i.test(b.framework || "") ? 1 : 0;
+    if (bp !== ap) return bp - ap;
+    return String(b.cuda || "").localeCompare(String(a.cuda || ""), undefined, {numeric: true});
+  });
+}
+
+function buildImageOptionsHtml(imgType, fwFilter = "all") {
+  if (imgType === "private") {
+    const privs = ((st && st.private_images) || []).filter(x => x.status === "created" || !x.status);
+    if (!privs.length) return `<option value="">暂无可用私有镜像（可在容器实例关机后保存镜像）</option>`;
+    return privs.map(x => {
+      const tag = [x.framework, x.python_v ? `Py${x.python_v}` : "", x.cuda_v ? `CUDA ${x.cuda_v}` : "", x.size_gb ? `${x.size_gb}GB` : ""].filter(Boolean).join(" · ");
+      return `<option value="${esc(x.image_uuid)}">${esc(x.name)}${tag ? ` (${esc(tag)})` : ''}</option>`;
+    }).join("");
+  }
+  if (imgType === "cg") {
+    const cgs = ui.cgSearchResults.length ? ui.cgSearchResults : ((st && st.cg_images) || []);
+    if (!cgs.length) return `<option value="">输入关键词搜索社区镜像或点右侧「刷新镜像」加载热门榜</option>`;
+    return cgs.map(x => {
+      const val = `${x.reproduction_uuid}||${x.reproduction_id || 0}`;
+      const lbl = `${x.describe || x.reproduction_uuid} [${x.framework || ''} ${x.framework_v || ''} · 作者:${x.username || '-'}]`;
+      return `<option value="${esc(val)}">${esc(lbl)}</option>`;
+    }).join("");
+  }
+  const sorted = getSortedBaseImages(fwFilter);
+  if (!sorted.length) return `<option value="">正在从 AutoDL 同步 NVIDIA x86 基础镜像…</option>`;
+  return sorted.map(x => `<option value="${esc(x.uuid)}">${esc(x.name)}</option>`).join("");
+}
+
+function parseSelectedImagePayload(imgType, rawVal, labelTxt) {
+  const out = {
+    image_type: imgType,
+    image_label: labelTxt || "",
+    base_image_uuid: "",
+    private_image_uuid: "",
+    reproduction_uuid: "",
+    reproduction_id: 0,
+  };
+  if (!rawVal) return null;
+  if (imgType === "private") {
+    out.private_image_uuid = rawVal;
+  } else if (imgType === "cg") {
+    const [ruuid, rid] = rawVal.split("||");
+    out.reproduction_uuid = ruuid || "";
+    out.reproduction_id = parseInt(rid || "0", 10) || 0;
+  } else {
+    out.base_image_uuid = rawVal;
+  }
+  return out;
+}
+
+function fillGrabImages() {
+  const sel = $("grabImg");
+  const prev = sel.value;
+  sel.innerHTML = buildImageOptionsHtml(ui.grabImgType, ui.fwFilter);
+  if (prev && Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+}
+
+async function searchCgForGrab() {
+  const q = $("grabCgQuery").value.trim();
+  const d = await post("/api/image/cg/search", {query: q});
+  if (d.code === "Success" && Array.isArray(d.list)) {
+    ui.cgSearchResults = d.list;
+    fillGrabImages();
+    toast(`已找到 ${d.list.length} 个社区镜像`);
+  } else {
+    toast("搜索社区镜像失败: " + (d.msg || d.code));
+  }
+}
+
+async function refreshAllImagesNow() {
+  toast("正在同步地区、基础镜像、私有镜像与社区热门镜像…", 2500);
+  const d = await post("/api/images/refresh", {});
+  await load();
+  if (d.code === "Success") {
+    toast(`✓ 镜像同步完成：基础 ${d.base_count} · 私有 ${d.private_count} · 社区 ${d.cg_count}`);
+  }
+}
+
+function toggleGrabGuard() {
+  ui.grabGuard = !ui.grabGuard;
+  $("grabGuardSw").classList.toggle("on", ui.grabGuard);
+}
+
+/* ==================== 算力市场起租规则校验 (与后端 rent_mode_allows 一致) ==================== */
+function rentModeAllows(rentMode, idle, reqGpu) {
+  if (reqGpu < 1 || idle < reqGpu) return false;
+  const rm = String(rentMode || "").trim();
+  if (!rm) return true;
+  const n = Math.max(1, parseInt(rm.replace(/\D+/g, ""), 10) || 1);
+  if (rm.startsWith("Base")) return idle >= n ? reqGpu >= n : true;
+  if (rm.startsWith("Unit")) return idle >= n ? (reqGpu >= n && reqGpu % n === 0) : true;
+  return true;
+}
+
+function rentModeLabel(rentMode) {
+  const rm = String(rentMode || "").trim();
+  if (!rm) return "";
+  const n = parseInt(rm.replace(/\D+/g, ""), 10) || 1;
+  if (rm.startsWith("Base") && n > 1) return `${n}卡起租`;
+  if (rm.startsWith("Unit") && n > 1) return `${n}卡倍数整租`;
+  return "";
+}
+
+/* ==================== 手动扫描 & 创建自动抢卡任务 ==================== */
+async function manualScan() {
+  const specs = ui.allGpus ? [] : ui.selectedGpus;
+  const regions = ui.allRegions ? [] : [...ui.regions];
+  $("scanNowBtn").disabled = true;
+  $("scanNowBtn").textContent = "⏳ 正在扫描市场…";
+  try {
+    await post("/api/scan", {
+      specs,
+      regions,
+      charge_type: ui.chargeType,
+      min_idle_gpu: 1,
+      mount_net_disk: $("chkMountNetDisk").checked,
+    });
+    startFastPoll(true);
+  } catch (e) {
+    toast("触发扫描失败: " + e);
+    $("scanNowBtn").disabled = false;
+    $("scanNowBtn").textContent = "🔄 刷新现货市场";
+  }
+}
+
+function startFastPoll(notifyOnFinish = false) {
+  clearInterval(fastPollTimer);
+  let ticks = 0;
+  fastPollTimer = setInterval(async () => {
+    ticks++;
+    await load();
+    if (!st || !st.market || !st.market.scanning || ticks > 45) {
+      clearInterval(fastPollTimer);
+      $("scanNowBtn").disabled = false;
+      $("scanNowBtn").textContent = "🔄 刷新现货市场";
+      if (notifyOnFinish && st && st.market) {
+        if (st.market.error) {
+          toast("⚠️ 刷新失败: " + st.market.error, 5500);
+        } else if (st.market.updated) {
+          const cnt = (st.market.list || []).length;
+          toast(`✓ 已刷新算力市场：共发现 ${cnt} 台可租现货主机（${st.market.total_idle || 0} 张空闲卡）`, 3200);
+        }
+      }
+    }
+  }, 1000);
+}
+
+async function createGrabTask() {
+  if (!ui.allGpus && ui.selectedGpus.length === 0) {
+    toast("⚠️ 请先在上方点击勾选至少 1 种目标 GPU 卡型，或点击「🌐 不限卡型抢卡」");
+    return;
+  }
+  const imgSel = $("grabImg");
+  const imgPayload = parseSelectedImagePayload(
+    ui.grabImgType,
+    imgSel.value,
+    imgSel.selectedOptions[0]?.textContent || ""
+  );
+  if (!imgPayload) {
+    toast("请选择有效的镜像（若镜像未加载请点「刷新镜像」）");
+    return;
+  }
+  const n = Math.max(1, +$("grabNum").value || 1);
+  const expandGb = Math.max(0, Math.floor(+$("grabExpandDiskGb").value || 0));
+  const mountNetDisk = $("chkMountNetDisk").checked;
+  const regions = ui.allRegions ? ["all"] : [...ui.regions];
+  const gpus = ui.allGpus ? ["all"] : [...ui.selectedGpus];
+  const preferOrder = $("preferOrder").value;
+  const maxPriceVal = parseFloat($("maxPrice").value);
+  const maxPrice = (!isNaN(maxPriceVal) && maxPriceVal > 0) ? maxPriceVal : null;
+
+  const regionTxt = regions[0] === "all" ? "全部地区" : regions.map(regionLabel).join("、");
+  const gpuTxt = gpus[0] === "all" ? "不限卡型 (全部 NVIDIA x86)" : gpus.join(" / ");
+  const prioTxt = preferOrder === "price" ? "最低单价优先" : "按勾选顺序优先";
+  const imgTypeTxt = {base: "官方基础镜像", private: "我的私有镜像", cg: "社区镜像"}[ui.grabImgType];
+
+  const ok = await ask(
+    `即将挂起按量自动抢卡任务：\n` +
+    `• 目标地区：${regionTxt}\n` +
+    `• 目标卡型：${gpuTxt}\n` +
+    `• 需求卡数：${n} 张卡　|　策略：${prioTxt}${maxPrice ? ` (≤ ¥${maxPrice.toFixed(2)}/卡/时)` : ''}\n` +
+    `• 数据盘配置：50GB 免费${expandGb > 0 ? ` + 付费扩容 ${expandGb}GB` : ' (不额外付费扩容)'}${mountNetDisk ? ' · 需支持挂载网盘' : ''}\n` +
+    `• 所选镜像：[${imgTypeTxt}] ${imgPayload.image_label}\n` +
+    `• 关机守护：${ui.grabGuard ? '开启（跑完首个 GPU 任务空闲后自动关机）' : '关闭'}\n\n` +
+    `后台每 15 秒自动扫描并在下单前全表复核，抢到即创建开机。`,
+    "确认挂上自动抢卡任务"
+  );
+  if (!ok) return;
+
+  const d = await post("/api/grab/new", {
+    regions,
+    gpus,
+    prefer_order: preferOrder,
+    max_price: maxPrice,
+    gpu_num: n,
+    expand_data_disk_gb: expandGb,
+    mount_net_disk: mountNetDisk,
+    instance_name: $("grabName").value.trim(),
+    guard: ui.grabGuard,
+    ...imgPayload,
+  });
+  if (d.code === "Success") {
+    toast(`⚡ 抢卡任务 #${d.data} 已挂上！正在启动扫描…`, 4800);
+    startFastPoll();
+  } else {
+    toast("创建任务失败: " + (d.msg || d.error || d.code), 6500);
+  }
+}
+
+/* ==================== 渲染算力市场现货列表 ==================== */
+function getVramFallback(gpuName) {
+  const item = getGpuCatalog().find(x => x.name === gpuName);
+  return item ? item.vram_gb : 0;
+}
+
+function marketPriceOf(m, ct) {
+  if (ct === "daily") return m.daily_price || 0;
+  if (ct === "weekly") return m.weekly_price || 0;
+  if (ct === "monthly") return m.monthly_price || 0;
+  return m.price_hour_per_gpu || 0;
+}
+
+function renderMarketList() {
+  if (!st) return;
+  const mk = st.market || {};
+  const rawList = mk.list || [];
+  const needNum = Math.max(1, +$("grabNum").value || 1);
+  const needDisk = Math.max(0, Math.floor(+$("grabExpandDiskGb").value || 0));
+  const needNetDisk = $("chkMountNetDisk").checked;
+  const onlyEnough = $("chkEnoughCards").checked;
+  const q = $("marketSearch").value.trim().toLowerCase();
+  const sortMode = $("marketSort").value;
+  const maxPriceVal = parseFloat($("maxPrice").value);
+  const maxP = (!isNaN(maxPriceVal) && maxPriceVal > 0) ? maxPriceVal : null;
+
+  let list = rawList.filter(m => {
+    if (!ui.allRegions && !ui.regions.has(m.region_sign)) return false;
+    if (!ui.allGpus && ui.selectedGpus.length > 0 && !ui.selectedGpus.includes(m.gpu)) return false;
+    if (ui.chargeType === "daily" && !m.pay_daily) return false;
+    if (ui.chargeType === "weekly" && !m.pay_weekly) return false;
+    if (ui.chargeType === "monthly" && !m.pay_monthly) return false;
+    if (needDisk > 0 && (m.expand_disk_gb || 0) < needDisk) return false;
+    if (needNetDisk && !m.mount_net_disk) return false;
+    if (onlyEnough && !rentModeAllows(m.rent_mode, m.idle || 0, needNum)) return false;
+    if (ui.chargeType === "payg" && maxP != null && m.price_hour_per_gpu > maxP + 1e-6) return false;
+    if (q) {
+      const hay = `${m.alias || ''} ${m.machine_id || ''} ${m.region || ''} ${m.gpu || ''} ${m.cpu_name || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  list.sort((a, b) => {
+    const pa = marketPriceOf(a, ui.chargeType);
+    const pb = marketPriceOf(b, ui.chargeType);
+    if (sortMode === "price_asc") return pa - pb;
+    if (sortMode === "idle_desc") return (b.idle || 0) - (a.idle || 0) || pa - pb;
+    if (sortMode === "disk_desc") return (b.expand_disk_gb || 0) - (a.expand_disk_gb || 0) || pa - pb;
+    if (sortMode === "vram_desc") {
+      const va = a.gpu_vram_gb || getVramFallback(a.gpu);
+      const vb = b.gpu_vram_gb || getVramFallback(b.gpu);
+      return vb - va || pa - pb;
+    }
+    return (b.idle || 0) - (a.idle || 0) || pa - pb;
+  });
+
+  $("navMarketCnt").textContent = rawList.length;
+  const idleSum = list.reduce((s, x) => s + (x.idle || 0), 0);
+  if (mk.error) {
+    $("marketSummaryTxt").innerHTML = `<span style="color:var(--red)">上次扫描异常：${esc(mk.error)}</span>`;
+  } else if (mk.updated) {
+    $("marketSummaryTxt").textContent = `当前筛选匹配 ${list.length} 台主机（${idleSum} 张空闲卡）· 全场缓存 ${rawList.length} 台 · 更新于 ${mk.updated}`;
+  } else {
+    $("marketSummaryTxt").textContent = `无等待任务时 0 后台流量；点击「刷新现货市场」即可拉取实时在售主机`;
+  }
+
+  const box = $("hostList");
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-state">
+      <h4>${mk.updated ? '当前筛选条件下暂无匹配现货主机' : '尚未拉取算力市场现货列表'}</h4>
+      <p style="margin-bottom:12px">${mk.updated
+        ? '可调整卡型/扩容硬盘容量过滤条件，或勾选目标显卡后点击「⚡ 挂上自动抢卡任务」无人值守秒抢；也可点击下方重新拉取市场。'
+        : '默认不锁定任何卡型，点击下方按钮即可浏览全站 NVIDIA x86 在售主机，或勾选目标显卡挂起自动抢卡。'}</p>
+      <button class="primary" onclick="manualScan()">🔄 立即刷新算力市场</button>
+    </div>`;
+    return;
+  }
+
+  const unitMap = {payg: "/卡·时", daily: "/卡·日", weekly: "/卡·周", monthly: "/卡·月"};
+  box.innerHTML = list.slice(0, 160).map(m => {
+    const vram = m.gpu_vram_gb || getVramFallback(m.gpu);
+    const totalGpu = Math.max(m.all || m.idle || 1, m.idle || 1);
+    const pct = Math.min(100, Math.round(((m.idle || 0) / totalGpu) * 100));
+    const okRent = rentModeAllows(m.rent_mode, m.idle || 0, needNum);
+    const rmLbl = rentModeLabel(m.rent_mode);
+    const cpuShort = (m.cpu_name || "").replace(/Intel\(R\)\s*|Core\(TM\)\s*|AMD\s*|Processor/gi, "").trim();
+    const mainP = marketPriceOf(m, ui.chargeType);
+    const diskP = m.disk_daily_price_per_gb > 0 ? `¥${m.disk_daily_price_per_gb.toFixed(4)}/G/日` : "";
+    const subParts = [];
+    if (ui.chargeType === "payg" && m.member_price_hour > 0 && m.member_price_hour < m.price_hour_per_gpu - 0.005) {
+      subParts.push(`会员 ${yuan(m.member_price_hour)}/时`);
+    }
+    if (m.daily_price > 0 && ui.chargeType !== "daily") subParts.push(`包日 ${yuan(m.daily_price)}`);
+    if (m.weekly_price > 0 && ui.chargeType !== "weekly") subParts.push(`包周 ${yuan(m.weekly_price)}`);
+
+    return `<div class="host-card">
+      <div>
+        <div class="hc-title">
+          <span>${esc(regionLabel(m.region_sign))} / ${esc(m.alias || m.machine_id)}</span>
+          ${rmLbl ? `<span class="meta-tag amber">${esc(rmLbl)}</span>` : ''}
+          ${m.mount_net_disk ? `<span class="meta-tag blue">支持网盘</span>` : ''}
+        </div>
+        <div class="hc-meta">
+          <span class="meta-tag copyable" title="点击复制机器 ID" onclick="copyText('${esc(m.machine_id)}','机器 ID')">ID: ${esc(m.machine_id)}</span>
+          ${m.cuda ? `<span class="meta-tag">最高 CUDA ${esc(m.cuda)}</span>` : ''}
+          ${m.rent_deadline ? `<span class="meta-tag">至 ${esc(m.rent_deadline)}</span>` : ''}
+        </div>
+      </div>
+
+      <div>
+        <div class="hc-gpu-name">
+          <span>${esc(m.gpu)}</span>
+          ${vram ? `<span class="vram-pill">${vram} GB</span>` : ''}
+        </div>
+        <div class="idle-bar-wrap">
+          <div class="idle-progress"><i style="width:${pct}%;background:${okRent ? 'var(--green)' : 'var(--amber)'}"></i></div>
+          <span class="idle-txt ${okRent ? '' : 'low'}">空闲 ${m.idle} / ${m.all ?? '-'} 卡</span>
+        </div>
+      </div>
+
+      <div class="hc-specs">
+        <div>CPU: <b>${m.cpu_per_gpu ?? '-'} 核</b>/卡</div>
+        <div>内存: <b>${m.mem_per_gpu_gb ?? '-'} GB</b>/卡</div>
+        <div>免费盘: <b>${esc(m.disk_type || 'NVMe')} ${m.free_disk_gb || 50}GB</b></div>
+        <div>可扩容: <b>${m.expand_disk_gb ?? 0} GB</b> ${diskP ? `<span class="muted">(${esc(diskP)})</span>` : ''}</div>
+        ${cpuShort ? `<div class="hc-cpu-model" title="${esc(m.cpu_name)} ${esc(m.cpu_freq || '')}">CPU: ${esc(cpuShort)} ${esc(m.cpu_freq || '')}</div>` : ''}
+      </div>
+
+      <div class="hc-action">
+        <div class="price-main">${yuan(mainP)} <small>${unitMap[ui.chargeType] || '/卡·时'}</small></div>
+        ${subParts.length ? `<div class="price-sub">${esc(subParts.join(" · "))}</div>` : ''}
+        <button class="rent-btn" onclick="openRent('${esc(m.machine_id)}')">立即创建</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+/* ==================== 现货主机创建/租用弹窗 ==================== */
+function openRent(machineId) {
+  const m = ((st && st.market && st.market.list) || []).find(x => x.machine_id === machineId);
+  if (!m) return;
+  rentCtx = m;
+  $("rentTitle").textContent = `${regionLabel(m.region_sign)} / ${m.alias} (${m.gpu})`;
+  const vram = m.gpu_vram_gb || getVramFallback(m.gpu);
+  const rmLbl = rentModeLabel(m.rent_mode);
+  $("rentSpecSummary").innerHTML =
+    `单卡配比：<b>${vram ? vram + 'GB 显存 · ' : ''}${m.cpu_per_gpu || '-'} 核 CPU · ${m.mem_per_gpu_gb || '-'}GB 内存</b> · CUDA ${esc(m.cuda || '-')} · 当前空闲 <b>${m.idle}</b> 张${rmLbl ? ` · <b style="color:var(--amber)">${esc(rmLbl)}</b>` : ''}<br>` +
+    `数据盘：<b>${m.free_disk_gb || 50}GB 免费</b> (/root/autodl-tmp)，最大可付费扩容 <b>${m.expand_disk_gb || 0}GB</b>（扩容单价 ¥${(m.disk_daily_price_per_gb || 0.007).toFixed(4)}/GB/日）`;
+
+  // 计费方式选项
+  const cts = [{k: "payg", lbl: `按量 ${yuan(m.price_hour_per_gpu)}/时`, ok: true}];
+  if (m.pay_daily && m.daily_price > 0) cts.push({k: "daily", lbl: `包日 ${yuan(m.daily_price)}/日`, ok: true});
+  if (m.pay_weekly && m.weekly_price > 0) cts.push({k: "weekly", lbl: `包周 ${yuan(m.weekly_price)}/周`, ok: true});
+  if (m.pay_monthly && m.monthly_price > 0) cts.push({k: "monthly", lbl: `包月 ${yuan(m.monthly_price)}/月`, ok: true});
+  ui.rentChargeType = cts.some(c => c.k === ui.chargeType) ? ui.chargeType : "payg";
+  renderRentChargePills(cts);
+
+  // 按主机 rent_mode 生成合法卡数列表
+  const validNums = [];
+  for (let i = 1; i <= (m.idle || 1); i++) {
+    if (rentModeAllows(m.rent_mode, m.idle || 1, i)) validNums.push(i);
+  }
+  if (!validNums.length) validNums.push(m.idle || 1);
+  const sel = $("rentNum");
+  sel.innerHTML = validNums.map(n =>
+    `<option value="${n}">${n} 张卡（${(m.cpu_per_gpu || 0) * n} 核 CPU / ${Math.round((m.mem_per_gpu_gb || 0) * n)} GB 内存）</option>`
+  ).join("");
+  const want = Math.max(1, +$("grabNum").value || 1);
+  sel.value = String(validNums.includes(want) ? want : validNums[0]);
+
+  // 扩容硬盘默认带入筛选栏所设容量(不超过主机上限)
+  const maxExp = m.expand_disk_gb || 0;
+  const initExp = Math.min(maxExp, Math.max(0, Math.floor(+$("grabExpandDiskGb").value || 0)));
+  $("rentExpandDisk").max = maxExp;
+  $("rentExpandDisk").value = initExp;
+  $("rentDiskLimitTxt").textContent = `GB（上限 ${maxExp} GB）`;
+
+  setRentImgType(ui.grabImgType);
+  if ($("grabImg").value && Array.from($("rentImg").options).some(o => o.value === $("grabImg").value)) {
+    $("rentImg").value = $("grabImg").value;
+  }
+  $("rentName").value = $("grabName").value.trim();
+  $("rentMsg").textContent = "";
+  updateRentPrice();
+  $("rentMask").classList.add("show");
+}
+
+function renderRentChargePills(cts) {
+  $("rentChargePills").innerHTML = cts.map(c =>
+    `<span class="f-pill ${ui.rentChargeType === c.k ? 'active' : ''}" onclick="switchRentCharge('${c.k}')">${esc(c.lbl)}</span>`
+  ).join("");
+  $("rentDurationField").style.display = ui.rentChargeType === "payg" ? "none" : "flex";
+  $("rentGuardField").style.display = ui.rentChargeType === "payg" ? "flex" : "none";
+  const dlbl = {daily: "购买天数", weekly: "购买周数", monthly: "购买月数"}[ui.rentChargeType] || "购买时长";
+  $("rentDurationLbl").textContent = dlbl;
+}
+
+function switchRentCharge(ct) {
+  if (!rentCtx) return;
+  ui.rentChargeType = ct;
+  const cts = [{k: "payg", lbl: `按量 ${yuan(rentCtx.price_hour_per_gpu)}/时`}];
+  if (rentCtx.pay_daily && rentCtx.daily_price > 0) cts.push({k: "daily", lbl: `包日 ${yuan(rentCtx.daily_price)}/日`});
+  if (rentCtx.pay_weekly && rentCtx.weekly_price > 0) cts.push({k: "weekly", lbl: `包周 ${yuan(rentCtx.weekly_price)}/周`});
+  if (rentCtx.pay_monthly && rentCtx.monthly_price > 0) cts.push({k: "monthly", lbl: `包月 ${yuan(rentCtx.monthly_price)}/月`});
+  renderRentChargePills(cts);
+  updateRentPrice();
+}
+
+function setRentImgType(it) {
+  ui.rentImgType = it;
+  document.querySelectorAll("#rentImgTypeTabs .img-type-btn").forEach(b => b.classList.toggle("active", b.dataset.rit === it));
+  $("rentImg").innerHTML = buildImageOptionsHtml(it, "all");
+}
+
+function closeRent() {
+  $("rentMask").classList.remove("show");
+  rentCtx = null;
+}
+
+function updateRentPrice() {
+  if (!rentCtx) return;
+  const n = +$("rentNum").value || 1;
+  const maxExp = rentCtx.expand_disk_gb || 0;
+  let expGb = Math.max(0, Math.floor(+$("rentExpandDisk").value || 0));
+  if (expGb > maxExp) { expGb = maxExp; $("rentExpandDisk").value = maxExp; }
+  const diskRate = rentCtx.disk_daily_price_per_gb || 0.007;
+  const diskDayCost = expGb * diskRate;
+
+  if (ui.rentChargeType === "payg") {
+    $("rentPriceBox").innerHTML =
+      `算力按量费用：<b style="font-size:15.5px;color:var(--orange)">${yuan(rentCtx.price_hour_per_gpu * n)} / 小时</b>（${n} 卡 × ${yuan(rentCtx.price_hour_per_gpu)}）` +
+      (expGb > 0 ? `<br>扩容数据盘费用：<b>+¥${diskDayCost.toFixed(3)} / 日</b>（付费扩容 ${expGb}GB，总数据盘 ${50 + expGb}GB，每日 23:59 结算）` : `<br>数据盘：<b>50GB 免费空间</b>（无额外硬盘费）`) +
+      `<br><span style="font-size:11.5px;opacity:0.88">提交后将先在全表复核该机器实时可租状态与可扩容容量，通过后立即创建并开机。</span>`;
+  } else {
+    const dur = Math.max(1, +$("rentDuration").value || 1);
+    const unitP = marketPriceOf(rentCtx, ui.rentChargeType);
+    const daysMul = {daily: 1, weekly: 7, monthly: 30}[ui.rentChargeType] || 1;
+    const totalEst = unitP * n * dur + diskDayCost * daysMul * dur;
+    const uName = {daily: "天", weekly: "周", monthly: "个月"}[ui.rentChargeType];
+    $("rentPriceBox").innerHTML =
+      `预付费订单预估：<b style="font-size:15.5px;color:var(--orange)">${yuan(totalEst)}</b>（${n} 卡 × ${dur} ${uName}${expGb > 0 ? ` + 扩容盘 ${expGb}GB` : ''}）<br>` +
+      `<span style="font-size:11.5px;opacity:0.88">确认后将单次提交预付费订单并使用账户余额支付，超时绝不自动重放。</span>`;
+  }
+}
+
+async function submitRent() {
+  if (!rentCtx) return;
+  const n = +$("rentNum").value || 1;
+  const expGb = Math.max(0, Math.floor(+$("rentExpandDisk").value || 0));
+  const imgSel = $("rentImg");
+  const imgPayload = parseSelectedImagePayload(
+    ui.rentImgType,
+    imgSel.value,
+    imgSel.selectedOptions[0]?.textContent || ""
+  );
+  if (!imgPayload) { toast("请选择有效的镜像"); return; }
+
+  $("rentGoBtn").disabled = true;
+  $("rentGoBtn").textContent = "正在提交订单…";
+  try {
+    const d = await post("/api/rent", {
+      machine_id: rentCtx.machine_id,
+      gpu: rentCtx.gpu,
+      charge_type: ui.rentChargeType,
+      duration: Math.max(1, +$("rentDuration").value || 1),
+      gpu_num: n,
+      expand_data_disk_gb: expGb,
+      instance_name: $("rentName").value.trim(),
+      guard: $("rentGuard").checked,
+      auto_pay: true,
+      ...imgPayload,
+    });
+    if (d.code !== "Success") {
+      $("rentMsg").textContent = "提交提示: " + (d.msg || d.error || d.code);
+      $("rentMsg").style.color = "var(--red)";
+    } else {
+      toast(ui.rentChargeType === "payg"
+        ? `✓ 已提交主机 ${rentCtx.alias} 复核创建任务 #${d.data}，正在开机…`
+        : `✓ 主机 ${rentCtx.alias} 预付费实例已创建成功！`, 5000);
+      closeRent();
+      startFastPoll();
+      setTimeout(() => switchTab("instances"), 1200);
+    }
+  } catch (e) {
+    $("rentMsg").textContent = "请求异常: " + e;
+    $("rentMsg").style.color = "var(--red)";
+  } finally {
+    $("rentGoBtn").disabled = false;
+    $("rentGoBtn").textContent = "确认创建实例";
+  }
+}
+
+/* ==================== 容器实例列表 & SSH / 硬盘 / 全功能运维 ==================== */
+function isInstanceGuarded(uuid) {
+  if (!st) return false;
+  const manual = (st.settings && st.settings.manual_guards) || {};
+  if (typeof manual[uuid] === "boolean") return manual[uuid];
+  return (st.grab_tasks || []).some(t => t.status === "success" && t.result_uuid === uuid && t.guard === true);
+}
+
+async function toggleInstanceGuard(uuid, to) {
+  await post("/api/instance/guard", {uuid, guard: to});
+  await load();
+  toast(`实例关机守护已${to ? '开启' : '关闭'}`);
+}
+
+async function refreshInstancesNow() {
+  await post("/api/instance/refresh", {});
+  setTimeout(load, 700);
+  toast("正在同步最新实例状态与钱包额度…", 2200);
+}
+
+async function powerInst(uuid, on, mode = null) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  const label = it ? (it.name || `${it.region || ''} ${it.alias || ''}`) : uuid.slice(0, 10);
+  if (!on) {
+    const ok = await ask(`确认关闭运行中的实例「${label}」吗？\n关机后将停止 GPU 算力计费。`, "确认关机");
+    if (!ok) return;
+  } else if (mode === "non_gpu") {
+    const ok = await ask(
+      `确认以「无卡模式」启动实例「${label}」吗？\n• 仅分配 0.5 核 CPU + 2GB 内存，不挂载 GPU，费用仅 ¥0.10/小时；\n• 非常适合在主机 GPU 被占满时登录 SSH 拷贝代码、下载权重或整理 /root/autodl-tmp 数据盘。`,
+      "无卡模式开机"
+    );
+    if (!ok) return;
+  }
+  const d = mode === "non_gpu"
+    ? await post("/api/instance/power_non_gpu", {uuid})
+    : await post("/api/power", {uuid, on});
+  if (d.code === "Success") toast(`✓ ${label} 已发送${mode === 'non_gpu' ? '无卡模式开机' : (on ? '开机' : '关机')}指令`);
+  else toast(`操作失败: ${d.msg || d.error || d.code}`, 6000);
+  setTimeout(load, 900);
+}
+
+async function restartInst(uuid) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  const label = it ? (it.name || it.alias) : uuid.slice(0, 10);
+  const ok = await ask(`确定重启运行中的实例「${label}」吗？\n运行中的进程将会中断。`, "确认重启实例");
+  if (!ok) return;
+  const d = await post("/api/instance/restart", {uuid});
+  toast(d.code === "Success" ? `✓ ${label} 正在重启` : `重启失败: ${d.msg || d.code}`);
+  setTimeout(load, 1000);
+}
+
+async function recreateInst(uuid) {
+  const d = await post("/api/instance/recreate", {uuid});
+  toast(d.code === "Success" ? "✓ 已发送重试创建请求" : `重试创建失败: ${d.msg || d.code}`);
+  setTimeout(load, 1000);
+}
+
+async function renameInstPrompt(uuid) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  const next = await promptBox("修改容器实例备注名称（留空可清除备注）：", "输入实例备注名称", "修改实例备注名", it ? (it.name || "") : "");
+  if (next === null) return;
+  const d = await post("/api/instance/rename", {uuid, name: next});
+  if (d.code === "Success") {
+    toast("✓ 实例备注名已更新");
+    await load();
+  } else {
+    toast("修改失败: " + (d.msg || d.code));
+  }
+}
+
+async function releaseInst(uuid) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  const label = it ? `${it.name || ''} (${it.region || ''} / ${it.alias || ''})` : uuid.slice(0, 12);
+  const ok = await ask(`确定要释放（永久销毁）实例「${label}」吗？\n⚠️ 释放后系统盘与 /root/autodl-tmp 数据盘将全部销毁、不可恢复！`, "危险操作：释放实例");
+  if (!ok) return;
+  const d = await post("/api/release", {uuid});
+  toast(d.code === "Success" ? "✓ 实例已释放" : ("释放失败: " + (d.msg || d.error || d.code)), 5500);
+  closeOpsModal();
+  setTimeout(load, 1000);
+}
+
+/* ==================== SSH 实例功能：复制密码 / 隧道 / 拉起本地终端 / 内置 Web SSH 终端 ==================== */
+async function copySshPassword(uuid) {
+  const d = await post("/api/instance/ssh_cred", {uuid});
+  if (d.code === "Success" && d.data && d.data.password) {
+    await copyText(d.data.password, "SSH root 密码");
+  } else {
+    toast(d.msg || "当前无法获取 SSH 密码（请确认实例已开机）");
+  }
+}
+
+async function copySshTunnel(uuid) {
+  const d = await post("/api/instance/ssh_cred", {uuid});
+  if (d.code === "Success" && d.data) {
+    await copyText(d.data.tunnel_6006_cmd, "SSH 6006 本地端口转发命令");
+  } else {
+    toast(d.msg || "实例未开机，暂无 SSH 隧道地址");
+  }
+}
+
+async function launchLocalSshTerminal(uuid) {
+  const d = await post("/api/instance/ssh_terminal", {uuid});
+  if (d.code === "Success" && d.data) {
+    if (d.data.password) {
+      try { await navigator.clipboard.writeText(d.data.password); } catch (_) {}
+    }
+    toast("🖥 已启动本地终端连接 SSH，且 root 密码已自动复制到剪贴板（右键粘贴即可登录）！", 5500);
+  } else {
+    toast("拉起终端失败: " + (d.msg || d.code), 5000);
+  }
+}
+
+function openSshTerm(uuid) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  if (!it || it.status !== "running") {
+    toast("请先将实例开机至「运行中」状态再打开内置 SSH 终端");
+    return;
+  }
+  sshTermUuid = uuid;
+  $("sshTermTitle").textContent = `${it.name || it.alias} (${it.ssh_host || ''}:${it.ssh_port || ''})`;
+  $("sshTermOut").textContent = `# 已绑定实例 ${it.uuid} (${it.region} / ${it.alias})\n# 登录指令: ${it.ssh_command || '-'}\n# 点击上方预设按钮或在下方输入命令并回车即可远程执行。\n`;
+  $("sshTermMask").classList.add("show");
+  setTimeout(() => $("sshCmdInput").focus(), 50);
+}
+function closeSshTerm() { $("sshTermMask").classList.remove("show"); sshTermUuid = ""; }
+function clearSshTermOut() { $("sshTermOut").textContent = ""; }
+function copySshCmdFromTerm() {
+  const it = ((st && st.instances) || []).find(x => x.uuid === sshTermUuid);
+  if (it) copyText(it.ssh_command, "SSH 登录命令");
+}
+function copySshPwdFromTerm() { if (sshTermUuid) copySshPassword(sshTermUuid); }
+function launchLocalSshFromTerm() { if (sshTermUuid) launchLocalSshTerminal(sshTermUuid); }
+function runSshPreset(cmd) {
+  $("sshCmdInput").value = cmd;
+  execSshInput();
+}
+
+async function execSshInput() {
+  if (!sshTermUuid) return;
+  const cmd = $("sshCmdInput").value.trim();
+  if (!cmd) return;
+  const out = $("sshTermOut");
+  out.textContent += `\nroot@autodl:~# ${cmd}\n`;
+  out.scrollTop = out.scrollHeight;
+  $("sshExecBtn").disabled = true;
+  $("sshExecBtn").textContent = "执行中…";
+  try {
+    const d = await post("/api/instance/ssh_exec", {uuid: sshTermUuid, cmd, timeout_secs: 35});
+    if (d.code === "Success" && d.data) {
+      out.textContent += (d.data.output || "(无输出)") + (String(d.data.output || "").endsWith("\n") ? "" : "\n");
+      out.textContent += `[完成 · ${d.data.elapsed_ms} ms]\n`;
+    } else {
+      out.textContent += `[执行错误] ${d.msg || d.code}\n`;
+    }
+  } catch (e) {
+    out.textContent += `[请求异常] ${e}\n`;
+  } finally {
+    out.scrollTop = out.scrollHeight;
+    $("sshExecBtn").disabled = false;
+    $("sshExecBtn").textContent = "▶ 执行命令";
+  }
+}
+
+/* ==================== 数据盘在线扩容 / 缩容弹窗 ==================== */
+let diskPreviewTimer = null;
+function openDiskModal(uuid, mode = "expand") {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  if (!it) return;
+  closeOpsModal();
+  diskCtx = { uuid, mode, maxExpandGb: null, maxShrinkGb: null };
+  $("diskModalTitle").textContent = `数据盘在线扩容 / 缩容 · ${it.name || it.alias}`;
+  $("diskModalInfo").innerHTML =
+    `实例当前总数据盘：<b>${it.data_disk_total_gb || 50} GB</b>（已用 <b>${it.data_disk_used_gb || 0} GB</b> · ${it.data_disk_used_pct || 0}%）` +
+    ` · 其中付费扩容部分：<b>${it.expand_data_disk_gb || 0} GB</b>`;
+  setDiskModalMode(mode);
+  $("diskMask").classList.add("show");
+}
+function closeDiskModal() { $("diskMask").classList.remove("show"); }
+
+function setDiskModalMode(mode) {
+  diskCtx.mode = mode;
+  $("diskTabExpand").classList.toggle("active", mode === "expand");
+  $("diskTabShrink").classList.toggle("active", mode === "shrink");
+  $("diskChangeLbl").textContent = mode === "expand" ? "增加容量(GB)" : "缩减容量(GB)";
+  $("diskChangeGb").value = mode === "expand" ? 50 : 10;
+  fetchDiskPreview();
+}
+
+function debouncedDiskPreview() {
+  clearTimeout(diskPreviewTimer);
+  diskPreviewTimer = setTimeout(fetchDiskPreview, 260);
+}
+
+async function fetchDiskPreview() {
+  if (!diskCtx.uuid) return;
+  const gb = Math.max(0, Math.floor(+$("diskChangeGb").value || 0));
+  $("diskPreviewBox").textContent = "正在向 AutoDL 查询扩容/缩容上限与价格…";
+  const d = await post("/api/instance/disk_preview", {
+    uuid: diskCtx.uuid,
+    opt_type: diskCtx.mode,
+    change_gb: gb
+  });
+  if (d.code === "Success" && d.summary) {
+    const s = d.summary;
+    diskCtx.maxExpandGb = s.max_expand_gb;
+    diskCtx.maxShrinkGb = s.max_shrink_gb;
+    $("diskPreviewBox").innerHTML =
+      `当前已付费扩容：<b>${s.cur_expand_gb} GB</b>　|　` +
+      (diskCtx.mode === "expand"
+        ? `本机最大还可扩容：<b>${s.max_expand_gb} GB</b>`
+        : `当前最大可缩容：<b>${s.max_shrink_gb} GB</b>`) +
+      `<br>变更后数据盘总日费：<b style="color:var(--orange)">¥${Number(s.daily_price_yuan || 0).toFixed(3)} / 日</b>` +
+      (s.deal_price_yuan > 0 ? ` · 本次需补付：<b>${yuan(s.deal_price_yuan)}</b>` : '') +
+      `<br><span style="font-size:11.5px;opacity:0.86">注：运行中在线扩容后系统自动热生效；缩容建议在关机状态或确认数据盘占用低于目标容量后执行。</span>`;
+  } else {
+    $("diskPreviewBox").innerHTML = `<span style="color:var(--red)">预览失败：${esc(d.msg || d.code)}</span>`;
+  }
+}
+
+async function submitDiskChange() {
+  if (!diskCtx.uuid) return;
+  const gb = Math.max(0, Math.floor(+$("diskChangeGb").value || 0));
+  if (gb < 1) { toast("请输入至少 1 GB 的变更容量"); return; }
+  if (diskCtx.mode === "expand" && diskCtx.maxExpandGb != null && gb > diskCtx.maxExpandGb) {
+    toast(`超出主机剩余可扩容上限 (${diskCtx.maxExpandGb} GB)`);
+    return;
+  }
+  if (diskCtx.mode === "shrink" && diskCtx.maxShrinkGb != null && gb > diskCtx.maxShrinkGb) {
+    toast(`超出当前可缩容上限 (${diskCtx.maxShrinkGb} GB)`);
+    return;
+  }
+  $("diskSubmitBtn").disabled = true;
+  $("diskSubmitBtn").textContent = "正在提交变更…";
+  try {
+    const d = await post("/api/instance/disk_change", {
+      uuid: diskCtx.uuid,
+      opt_type: diskCtx.mode,
+      change_gb: gb
+    });
+    if (d.code === "Success") {
+      toast(`✓ 数据盘已成功${diskCtx.mode === 'expand' ? '扩容' : '缩容'} ${gb} GB！`);
+      closeDiskModal();
+      setTimeout(load, 800);
+    } else {
+      toast("数据盘变更失败: " + (d.msg || d.code), 6000);
+    }
+  } finally {
+    $("diskSubmitBtn").disabled = false;
+    $("diskSubmitBtn").textContent = "确认变更数据盘";
+  }
+}
+
+/* ==================== 实例详情快照 & 实时资源监控弹窗 ==================== */
+async function openInstanceDetailModal(uuid) {
+  closeOpsModal();
+  monitorUuid = "";
+  $("inspectRefreshBtn").style.display = "none";
+  $("inspectTitle").textContent = "实例完整规格快照与服务端口详情";
+  $("inspectBody").innerHTML = `<div class="muted" style="padding:18px 0">正在拉取实例快照…</div>`;
+  $("inspectMask").classList.add("show");
+
+  const d = await post("/api/instance/detail", {uuid});
+  if (d.code !== "Success" || !d.data) {
+    $("inspectBody").innerHTML = `<div style="color:var(--red)">获取详情失败: ${esc(d.msg || d.code)}</div>`;
+    return;
+  }
+  const s = d.data.snapshot || {};
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid) || {};
+  const expGb = Math.round((s.expand_data_disk_size || 0) / 1073741824);
+  $("inspectBody").innerHTML = `
+    <dl class="kv-grid">
+      <dt>实例 UUID</dt><dd>${esc(uuid)}</dd>
+      <dt>实例备注名</dt><dd>${esc(it.name || s.instance_name || '-')}</dd>
+      <dt>所在节点主机</dt><dd>${esc(it.region || s.region_name || '')} / ${esc(it.alias || s.machine_alias || '')} (machine_id: ${esc(it.machine_id || s.machine_id || '')})</dd>
+      <dt>GPU 规格</dt><dd>${esc(it.gpu || s.snapshot_gpu_alias_name || '')} × ${esc(it.req_gpu ?? s.req_gpu_amount ?? '-')} 卡</dd>
+      <dt>CPU / 内存</dt><dd>${esc(it.cpu_limit ?? s.cpu_limit ?? '-')} 核 · ${esc(it.mem_gb ?? '-')} GB</dd>
+      <dt>镜像环境</dt><dd>${esc(it.image_name || s.base_image_uuid || s.private_image_uuid || s.reproduction_uuid || '-')}</dd>
+      <dt>本地数据盘</dt><dd>50GB 免费 (/root/autodl-tmp)${expGb > 0 ? ` + 付费扩容 ${expGb}GB` : ''}</dd>
+      <dt>SSH 登录地址</dt><dd><code>${esc(it.ssh_command || '-')}</code></dd>
+      <dt>JupyterLab</dt><dd>${it.jupyter_url ? `<a href="${esc(it.jupyter_url)}" target="_blank">${esc(it.jupyter_url)}</a>` : '开机后可用'}</dd>
+      <dt>AutoPanel</dt><dd>${it.autopanel_url ? `<a href="${esc(it.autopanel_url)}" target="_blank">${esc(it.autopanel_url)}</a>` : '开机后可用'}</dd>
+      <dt>6006 自定义服务</dt><dd>${esc(it.service_6006_url || '未开启/开机后可用')}</dd>
+      <dt>6008 自定义服务</dt><dd>${esc(it.service_6008_url || '未开启/开机后可用')}</dd>
+      <dt>创建时间</dt><dd>${esc(it.created_at || '-')}</dd>
+    </dl>`;
+}
+
+async function openMonitorModal(uuid) {
+  closeOpsModal();
+  monitorUuid = uuid;
+  $("inspectRefreshBtn").style.display = "inline-flex";
+  $("inspectTitle").textContent = "📊 实例实时硬件与磁盘监控";
+  $("inspectMask").classList.add("show");
+  await refreshMonitorModal();
+}
+
+async function refreshMonitorModal() {
+  if (!monitorUuid) return;
+  $("inspectBody").innerHTML = `<div class="muted" style="padding:16px 0">正在采集实时监控指标…</div>`;
+  const d = await post("/api/instance/monitor", {uuid: monitorUuid});
+  if (d.code !== "Success" || !d.data) {
+    $("inspectBody").innerHTML = `<div style="color:var(--red)">监控获取失败（实例需处于运行状态）: ${esc(d.msg || d.code)}</div>`;
+    return;
+  }
+  const m = d.data;
+  const u = m.UsageInfo || m.usage_info || {};
+  const cpuPct = Number(u.cpu_usage_percent || 0).toFixed(1);
+  const memPct = Number(u.mem_usage_percent || 0).toFixed(1);
+  const memUsedGb = (Number(u.mem_usage || 0) / 1073741824).toFixed(2);
+  const memLimGb = (Number(u.mem_limit || 0) / 1073741824).toFixed(1);
+  const rfUsedGb = (Number(u.root_fs_used_size || 0) / 1073741824).toFixed(2);
+  const rfTotGb = (Number(u.root_fs_total_size || 0) / 1073741824).toFixed(1);
+  const rfPct = u.root_fs_total_size > 0 ? ((u.root_fs_used_size / u.root_fs_total_size) * 100).toFixed(1) : "0.0";
+  const ddUsedGb = (Number(u.data_disk_used_size || 0) / 1073741824).toFixed(2);
+  const ddTotGb = (Number(u.data_disk_total_size || 0) / 1073741824).toFixed(1);
+  const ddPct = u.data_disk_total_size > 0 ? ((u.data_disk_used_size / u.data_disk_total_size) * 100).toFixed(1) : "0.0";
+
+  const meterCard = (title, valTxt, pct) => `
+    <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span class="muted">${title}</span><b>${valTxt} (${pct}%)</b>
+      </div>
+      <div class="bar-track" style="height:8px"><div class="bar-fill ${pct > 85 ? 'high' : (pct > 65 ? 'mid' : '')}" style="width:${Math.min(100, pct)}%"></div></div>
+    </div>`;
+
+  $("inspectBody").innerHTML = `
+    <div style="margin-bottom:10px;font-weight:600">${esc(m.instance_name || monitorUuid)} · GPU ${m.gpu_number ?? '-'} 卡 · CPU ${m.cpu_number ?? '-'} 核</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      ${meterCard("CPU 实时利用率", `${cpuPct}%`, Number(cpuPct))}
+      ${meterCard("系统内存占用", `${memUsedGb} / ${memLimGb} GB`, Number(memPct))}
+      ${meterCard("系统盘 (/) 空间", `${rfUsedGb} / ${rfTotGb} GB`, Number(rfPct))}
+      ${meterCard("数据盘 (/root/autodl-tmp)", `${ddUsedGb} / ${ddTotGb} GB`, Number(ddPct))}
+    </div>`;
+}
+function closeInspectModal() { $("inspectMask").classList.remove("show"); monitorUuid = ""; }
+
+/* ==================== 实例全功能「更多运维」弹窗 ==================== */
+function openOpsModal(uuid) {
+  const it = ((st && st.instances) || []).find(x => x.uuid === uuid);
+  if (!it) return;
+  opsInstUuid = uuid;
+  const isRun = it.status === "running";
+  const isOff = it.status === "shutdown" || it.status === "stopped";
+  $("opsInstTitle").textContent = `${it.name || it.alias} (${it.region} · ${it.gpu}×${it.req_gpu})`;
+  $("opsInstStatusHint").innerHTML =
+    `当前状态：<b>${esc(it.status)}</b> · 计费：<b>${esc(it.charge)}</b> · 主机空闲卡：<b>${it.idle ?? 0}/${it.all ?? '-'}</b>` +
+    (it.timed_shutdown_at ? ` · <b style="color:var(--amber)">已设定时关机：${esc(it.timed_shutdown_at)}</b>` : '') +
+    `<br><span class="muted">提示：升降配置、更换镜像、保存私有镜像、克隆实例、修改服务协议需在「已关机」状态下操作；扩容数据盘与定时关机在运行中也支持。</span>`;
+
+  $("opsSubForm").style.display = "none";
+  $("opsSubForm").innerHTML = "";
+
+  $("opsTileGrid").innerHTML = `
+    <button class="op-tile" onclick="showOpsTimedShutdown()">
+      <b>⏰ 官方定时关机</b>
+      <span>设置指定时间由 AutoDL 平台自动关机，或取消已有定时</span>
+    </button>
+    <button class="op-tile" onclick="openDiskModal('${esc(uuid)}','expand')">
+      <b>💿 在线扩容 / 缩容数据盘</b>
+      <span>按 GB 动态增加或缩减 /root/autodl-tmp 容量</span>
+    </button>
+    <button class="op-tile" ${(!isOff || it.charge !== 'payg') ? 'disabled' : ''} onclick="showOpsChangeConfig()">
+      <b>📈 升降配置 (调整 GPU 卡数)</b>
+      <span>关机状态按量实例可增减租用的 GPU 张数</span>
+    </button>
+    <button class="op-tile" ${!isOff ? 'disabled' : ''} onclick="showOpsChangeImage()">
+      <b>🔄 更换镜像</b>
+      <span>切换为其他基础镜像、私有镜像或社区镜像并重置系统盘</span>
+    </button>
+    <button class="op-tile" ${!isOff ? 'disabled' : ''} onclick="showOpsSaveImage()">
+      <b>📦 保存为我的私有镜像</b>
+      <span>将当前关机实例系统盘环境打包保存到「我的镜像」</span>
+    </button>
+    <button class="op-tile" ${!isOff ? 'disabled' : ''} onclick="showOpsClone()">
+      <b>🧬 同区克隆实例</b>
+      <span>复制当前环境与可选数据盘内容到同机或同区其他主机</span>
+    </button>
+    <button class="op-tile" ${!isOff ? 'disabled' : ''} onclick="doOpsResetSystem()">
+      <b>🧹 重置系统盘</b>
+      <span>清空系统盘恢复初始镜像环境（保留 /root/autodl-tmp 数据盘）</span>
+    </button>
+    <button class="op-tile" onclick="showOpsSshPwd()">
+      <b>🔑 修改 / 重置 SSH 密码</b>
+      <span>支持平台随机重新生成 root 密码或设置自定义强密码</span>
+    </button>
+    <button class="op-tile" ${!isOff ? 'disabled' : ''} onclick="showOpsProtocol()">
+      <b>🌐 自定义服务协议 (6006 / 6008)</b>
+      <span>关机状态切换 6006 / 6008 端口转发协议 (HTTP 或 TCP)</span>
+    </button>
+    <button class="op-tile danger-tile" onclick="releaseInst('${esc(uuid)}')">
+      <b>🗑 释放 (销毁) 实例</b>
+      <span>永久销毁该实例及其系统盘与数据盘全部数据</span>
+    </button>
+  `;
+  $("opsMask").classList.add("show");
+}
+function closeOpsModal() { $("opsMask").classList.remove("show"); opsInstUuid = ""; }
+
+function showOpsTimedShutdown() {
+  const it = ((st && st.instances) || []).find(x => x.uuid === opsInstUuid) || {};
+  const defDt = new Date(Date.now() + 2 * 3600 * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  const defVal = `${defDt.getFullYear()}-${pad(defDt.getMonth()+1)}-${pad(defDt.getDate())}T${pad(defDt.getHours())}:${pad(defDt.getMinutes())}`;
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">⏰ 设置官方定时关机 ${it.timed_shutdown_at ? `(当前已设: ${esc(it.timed_shutdown_at)})` : ''}</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="datetime-local" id="opsShutdownDt" value="${defVal}">
+      <button class="primary" onclick="submitOpsTimedShutdown(false)">保存定时关机</button>
+      <button class="danger" onclick="submitOpsTimedShutdown(true)">取消定时关机</button>
+    </div>`;
+}
+async function submitOpsTimedShutdown(cancel) {
+  const val = cancel ? "" : $("opsShutdownDt").value;
+  const d = await post("/api/instance/timed_shutdown", {uuid: opsInstUuid, shutdown_at: val});
+  if (d.code === "Success") {
+    toast(cancel ? "✓ 已取消定时关机" : "✓ 官方定时关机设置成功");
+    closeOpsModal();
+    setTimeout(load, 800);
+  } else toast("设置失败: " + (d.msg || d.code));
+}
+
+function showOpsChangeConfig() {
+  const it = ((st && st.instances) || []).find(x => x.uuid === opsInstUuid) || {};
+  const maxAllowed = (it.req_gpu || 1) + (it.idle || 0);
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">📈 升降配置 (当前 ${it.req_gpu} 卡，本机当前最多可调至 ${maxAllowed} 卡)</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span>目标 GPU 卡数:</span>
+      <input type="number" id="opsNewGpuNum" value="${it.req_gpu || 1}" min="1" max="16" style="width:85px">
+      <button class="primary" onclick="submitOpsChangeConfig()">确认调整卡数</button>
+    </div>`;
+}
+async function submitOpsChangeConfig() {
+  const n = Math.max(1, +$("opsNewGpuNum").value || 1);
+  const d = await post("/api/instance/change_config", {uuid: opsInstUuid, gpu_num: n});
+  if (d.code === "Success") {
+    toast(`✓ 实例已调整为 ${n} 卡配置`);
+    closeOpsModal();
+    setTimeout(load, 900);
+  } else toast("升降配置失败: " + (d.msg || d.code), 5500);
+}
+
+function showOpsChangeImage() {
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">🔄 更换镜像（将清空系统盘，保留 /root/autodl-tmp 数据盘）</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <select id="opsImgType" onchange="$('opsImgSel').innerHTML = buildImageOptionsHtml(this.value,'all')" style="width:140px">
+        <option value="base">官方基础镜像</option>
+        <option value="private">我的私有镜像</option>
+        <option value="cg">社区镜像</option>
+      </select>
+      <select id="opsImgSel" style="flex:1;min-width:240px">${buildImageOptionsHtml('base','all')}</select>
+      <button class="primary" onclick="submitOpsChangeImage()">确认更换并重置系统</button>
+    </div>`;
+}
+async function submitOpsChangeImage() {
+  const itype = $("opsImgType").value;
+  const payload = parseSelectedImagePayload(itype, $("opsImgSel").value, "");
+  if (!payload) { toast("请选择有效镜像"); return; }
+  const ok = await ask("更换镜像会立即格式化重置实例系统盘（/root/autodl-tmp 数据盘不受影响），确定继续？", "确认更换镜像");
+  if (!ok) return;
+  const d = await post("/api/instance/change_image", {uuid: opsInstUuid, ...payload});
+  if (d.code === "Success") {
+    toast("✓ 镜像已更换并触发系统初始化");
+    closeOpsModal();
+    setTimeout(load, 1000);
+  } else toast("更换镜像失败: " + (d.msg || d.code), 6000);
+}
+
+function showOpsSaveImage() {
+  const it = ((st && st.instances) || []).find(x => x.uuid === opsInstUuid) || {};
+  const defName = `${it.name || it.alias || 'env'}-${new Date().toISOString().slice(5,10)}`;
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">📦 保存系统盘为我的私有镜像</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="text" id="opsSaveImgName" value="${esc(defName)}" placeholder="输入私有镜像名称" style="flex:1">
+      <button class="primary" onclick="submitOpsSaveImage()">开始打包保存</button>
+    </div>`;
+}
+async function submitOpsSaveImage() {
+  const name = $("opsSaveImgName").value.trim();
+  if (!name) { toast("请输入镜像名称"); return; }
+  const d = await post("/api/instance/save_image", {uuid: opsInstUuid, image_name: name});
+  if (d.code === "Success") {
+    toast(`✓ 已开始后台保存私有镜像「${name}」，可在「我的镜像」页查看进度`);
+    closeOpsModal();
+    setTimeout(load, 1000);
+  } else toast("保存镜像失败: " + (d.msg || d.code), 6000);
+}
+
+function showOpsClone() {
+  const it = ((st && st.instances) || []).find(x => x.uuid === opsInstUuid) || {};
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">🧬 同区克隆实例</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+      <div>
+        <div class="muted">目标机器 ID (默认原主机，可填同区其他有卡机器 ID)</div>
+        <input type="text" id="opsCloneMid" value="${esc(it.machine_id || '')}" style="width:100%">
+      </div>
+      <div>
+        <div class="muted">新实例备注名称</div>
+        <input type="text" id="opsCloneName" value="${esc((it.name || it.alias || 'inst') + '-clone')}" style="width:100%">
+      </div>
+      <div>
+        <div class="muted">租用 GPU 卡数</div>
+        <input type="number" id="opsCloneGpu" value="${it.req_gpu || 1}" min="1" max="16" style="width:100%">
+      </div>
+      <div>
+        <div class="muted">扩容数据盘 (GB)</div>
+        <input type="number" id="opsCloneDisk" value="${it.expand_data_disk_gb || 0}" min="0" step="10" style="width:100%">
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="opsCloneCopyData" checked>
+        <span>同时拷贝源实例 /root/autodl-tmp 数据盘数据</span>
+      </label>
+      <button class="primary" onclick="submitOpsClone()">确认克隆创建</button>
+    </div>`;
+}
+async function submitOpsClone() {
+  const d = await post("/api/instance/clone", {
+    uuid: opsInstUuid,
+    dst_machine_id: $("opsCloneMid").value.trim(),
+    instance_name: $("opsCloneName").value.trim(),
+    gpu_num: Math.max(1, +$("opsCloneGpu").value || 1),
+    expand_data_disk_gb: Math.max(0, +$("opsCloneDisk").value || 0),
+    copy_data_disk: $("opsCloneCopyData").checked,
+    charge_type: "payg",
+  });
+  if (d.code === "Success") {
+    toast("✓ 克隆实例订单提交成功！正在同步新实例…", 5000);
+    closeOpsModal();
+    setTimeout(load, 1200);
+  } else toast("克隆失败: " + (d.msg || d.code), 6500);
+}
+
+async function doOpsResetSystem() {
+  const ok = await ask("确认重置该实例系统盘吗？\n⚠️ 系统盘 (/) 内自行安装的包将被清空恢复至镜像初始状态，/root/autodl-tmp 数据盘数据将保留。", "确认重置系统盘");
+  if (!ok) return;
+  const d = await post("/api/instance/reset", {uuid: opsInstUuid});
+  if (d.code === "Success") {
+    toast("✓ 系统盘正在初始化重置");
+    closeOpsModal();
+    setTimeout(load, 1000);
+  } else toast("重置失败: " + (d.msg || d.code));
+}
+
+function showOpsSshPwd() {
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:6px">🔑 修改实例 SSH root 登录密码</div>
+    <div class="muted" style="margin-bottom:8px">留空点击「随机重置」由平台生成安全随机密码；自定义密码须 ≥12 位且包含大写字母与特殊字符（不含 "&'();&lt;&gt;\`|$）。</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="text" id="opsNewSshPwd" placeholder="留空则由平台随机生成新密码" style="flex:1">
+      <button class="primary" onclick="submitOpsSshPwd()">确认更新密码</button>
+    </div>`;
+}
+async function submitOpsSshPwd() {
+  const pwd = $("opsNewSshPwd").value.trim();
+  const d = await post("/api/instance/ssh_pwd", {uuid: opsInstUuid, new_pwd: pwd});
+  if (d.code === "Success") {
+    toast("✓ SSH 登录密码已更新！稍后点「复制密码」即可获取新密码");
+    closeOpsModal();
+    setTimeout(load, 1000);
+  } else toast("修改 SSH 密码失败: " + (d.msg || d.code), 6000);
+}
+
+function showOpsProtocol() {
+  const box = $("opsSubForm");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="font-weight:700;margin-bottom:8px">🌐 修改自定义服务端口转发协议 (6006 / 6008)</div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <span>6006 端口: <select id="opsProto6006"><option value="http">HTTP (Web服务/Gradio/TensorBoard)</option><option value="tcp">TCP</option></select></span>
+      <span>6008 端口: <select id="opsProto6008"><option value="http">HTTP</option><option value="tcp">TCP</option></select></span>
+      <button class="primary" onclick="submitOpsProtocol()">保存协议</button>
+    </div>`;
+}
+async function submitOpsProtocol() {
+  const d = await post("/api/instance/protocol", {
+    uuid: opsInstUuid,
+    protocol_6006: $("opsProto6006").value,
+    protocol_6008: $("opsProto6008").value,
+  });
+  if (d.code === "Success") {
+    toast("✓ 自定义服务端口协议已修改");
+    closeOpsModal();
+  } else toast("修改协议失败: " + (d.msg || d.code));
+}
+
+/* ==================== 渲染容器实例主表格 ==================== */
+function calcReleaseDaysLeft(stoppedAtStr) {
+  if (!stoppedAtStr) return null;
+  const t = Date.parse(stoppedAtStr);
+  if (isNaN(t)) return null;
+  const expireMs = t + 15 * 24 * 3600 * 1000;
+  const leftDays = (expireMs - Date.now()) / (24 * 3600 * 1000);
+  return leftDays;
+}
+
+function renderInstances() {
+  if (!st) return;
+  const allInsts = st.instances || [];
+  const running = allInsts.filter(x => x.status === "running");
+  const burn = running.reduce((s, x) => s + (x.payg_price || 0), 0);
+  const guardedCnt = allInsts.filter(x => isInstanceGuarded(x.uuid)).length;
+
+  $("navInstCnt").textContent = running.length ? `${running.length}/${allInsts.length}` : String(allInsts.length);
+  $("navInstCnt").classList.toggle("green", running.length > 0);
+  $("stTotalInst").textContent = allInsts.length;
+  $("stInstUpd").textContent = "最近同步: " + (st.updated_at || "-");
+  $("stRunInst").textContent = running.length;
+  $("stBurnRate").textContent = yuan(burn) + " / 时";
+  $("stGuardInst").textContent = guardedCnt;
+
+  const sw = st.sub_wallet || {};
+  const bal = sw.assets != null ? Number(sw.assets) : null;
+  $("stSubBal").textContent = bal != null ? yuan(bal) : "-";
+  $("stSubConsumed").textContent = "累计消费: " + (sw.total_consumption != null ? yuan(sw.total_consumption) : "-");
+
+  // 余额不足 24 小时预警横条 (对齐 AutoDL 控制台体验)
+  const banner = $("lowBalanceBanner");
+  if (burn > 0 && bal != null && bal / burn < 24) {
+    const hrs = Math.max(0, bal / burn).toFixed(1);
+    banner.style.display = "flex";
+    banner.innerHTML = `<span>⚠️ <b>余额预警</b>：当前运行实例每小时消耗 <b>${yuan(burn)}</b>，子账号剩余可用额度 <b>${yuan(bal)}</b> 预计仅够维持约 <b>${hrs} 小时</b>，请留意及时关机或开启智能关机守护。</span>`;
+  } else {
+    banner.style.display = "none";
+  }
+
+  const q = ($("instSearch")?.value || "").trim().toLowerCase();
+  const insts = allInsts.filter(x => {
+    if (!q) return true;
+    return `${x.name || ''} ${x.alias || ''} ${x.region || ''} ${x.uuid || ''} ${x.gpu || ''}`.toLowerCase().includes(q);
+  });
+
+  if (!insts.length) {
+    $("instRows").innerHTML = `<tr><td colspan="8"><div class="empty-state">
+      <h4>${allInsts.length ? '未找到匹配筛选词的实例' : '当前子账号名下暂无容器实例'}</h4>
+      <p>可前往「算力市场 & 抢卡」挑选现货主机或挂上多卡自动抢机任务</p>
+    </div></td></tr>`;
+    return;
+  }
+
+  const stMap = {
+    running: ["运行中", "running"],
+    shutdown: ["已关机", "shutdown"],
+    stopped: ["已关机", "shutdown"],
+    starting: ["开机中", "waiting"],
+    creating: ["创建中", "waiting"],
+    stopping: ["关机中", "warn"],
+    saving_image: ["保存镜像中", "purple"],
+    initing_disk: ["重置系统中", "waiting"],
+    cloning: ["克隆中", "purple"],
+    create_failed: ["创建失败", "err"],
+  };
+
+  $("instRows").innerHTML = insts.map(x => {
+    const [stTxt, stCls] = stMap[x.status] || [x.status || "未知", "warn"];
+    const isRun = x.status === "running";
+    const isOff = x.status === "shutdown" || x.status === "stopped";
+    const guarded = isInstanceGuarded(x.uuid);
+    const w = (st.watch && st.watch[x.uuid]) || {};
+    let wDesc = guarded ? "待巡检" : "守护未开启";
+    if (isRun && guarded) {
+      const ph = w.phase;
+      if (w.skipped) wDesc = "跳过: " + (w.last_detail || "");
+      else if (ph === "gpu_task_running") wDesc = "🟢 GPU 任务运行中 · " + (w.last_detail || "");
+      else if (ph === "cpu_busy") wDesc = "🟡 CPU 忙碌(不关机) · " + (w.last_detail || "");
+      else if (ph === "waiting_first_gpu_task") wDesc = "⏳ 等待首个 GPU 任务";
+      else if (ph === "task_done_confirming") wDesc = `🟠 空闲确认 ${w.idle_minutes_shown || 0}/${(st.settings && st.settings.idle_minutes) || 15}m`;
+      else if (ph === "probe_failed") wDesc = "🔴 SSH 探测异常(不计空闲)";
+      else if (w.last_detail) wDesc = w.last_detail;
+    } else if (!isRun && w.auto_shut) {
+      wDesc = "✓ 已由守护自动关机";
+    }
+
+    const pullPct = x.pull_image_progress > 0 && x.pull_image_progress < 100 ? ` (${Math.round(x.pull_image_progress)}%)` : "";
+    const leftDays = isOff ? calcReleaseDaysLeft(x.stopped_at) : null;
+    const relHint = (leftDays != null && leftDays > 0 && leftDays <= 15.5)
+      ? `<div class="muted" style="margin-top:3px;color:${leftDays < 3 ? 'var(--red)' : 'var(--muted)'}">${leftDays < 1 ? `${Math.max(1, Math.floor(leftDays * 24))}小时后自动释放` : `${Math.ceil(leftDays)}天后自动释放`}</div>`
+      : "";
+    const gpuAvailHint = isOff
+      ? ((x.idle || 0) >= (x.req_gpu || 1)
+          ? `<div style="font-size:11px;color:var(--green);margin-top:2px">● 主机空闲 ${x.idle} 卡，可正常开机</div>`
+          : `<div style="font-size:11px;color:var(--amber);margin-top:2px">● 主机仅余 ${x.idle || 0} 卡，可用无卡模式开机</div>`)
+      : "";
+
+    const rfPct = Math.min(100, Math.max(0, Number(x.root_fs_used_pct || 0)));
+    const ddPct = Math.min(100, Math.max(0, Number(x.data_disk_used_pct || 0)));
+    const ddTot = x.data_disk_total_gb || (50 + (x.expand_data_disk_gb || 0));
+    const chargeName = {payg: "按量", daily: "包日", weekly: "包周", monthly: "包月"}[x.charge] || (x.charge || "按量");
+
+    return `<tr>
+      <!-- 1. 实例名称 / 地区主机 -->
+      <td>
+        <div style="font-weight:700;color:var(--text);display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+          <span>${esc(x.name || (x.region + ' / ' + x.alias))}</span>
+          <button class="xs ghost" title="修改实例备注名" onclick="renameInstPrompt('${esc(x.uuid)}')">✏️</button>
+          ${x.start_mode === 'non_gpu' ? '<span class="st-badge warn">无卡模式</span>' : ''}
+        </div>
+        <div class="muted" style="margin-top:2px">
+          ${esc(x.region || '')} · <b>${esc(x.alias || '')}</b>
+        </div>
+        <div class="muted">
+          ID: <span style="cursor:pointer;text-decoration:underline" title="点击复制完整实例 UUID" onclick="copyText('${esc(x.uuid)}','实例 UUID')">${esc((x.uuid || '').slice(0, 15))}</span>
+        </div>
+      </td>
+
+      <!-- 2. 状态 / 释放倒计时 -->
+      <td>
+        <span class="st-badge ${stCls}">${esc(stTxt + pullPct)}</span>
+        ${gpuAvailHint}
+        ${relHint}
+      </td>
+
+      <!-- 3. 规格与镜像 -->
+      <td>
+        <div style="font-weight:700">${esc(x.gpu || '-')} × <span style="color:var(--primary)">${esc(x.req_gpu ?? '-')} 卡</span></div>
+        <div class="muted">${x.cpu_limit ? `${x.cpu_limit}核 · ` : ''}${x.mem_gb ? `${x.mem_gb}GB · ` : ''}${x.cuda ? `CUDA ${esc(x.cuda)}` : ''}</div>
+        <div class="muted" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.image_name || '')}">${esc(x.image_name || '-')}</div>
+        <button class="xs ghost" style="margin-top:2px;padding-left:0" onclick="openInstanceDetailModal('${esc(x.uuid)}')">查看规格详情 →</button>
+      </td>
+
+      <!-- 4. 本地磁盘 (系统盘 / 数据盘 + 扩容缩容) -->
+      <td>
+        <div class="disk-meter">
+          <div class="disk-line">
+            <span class="muted">系统盘 (30G)</span>
+            <b>${rfPct.toFixed(1)}%</b>
+          </div>
+          <div class="bar-track"><div class="bar-fill ${rfPct > 85 ? 'high' : (rfPct > 65 ? 'mid' : '')}" style="width:${rfPct}%"></div></div>
+          <div class="disk-line" style="margin-top:2px">
+            <span class="muted">数据盘 ${x.expand_data_disk_gb > 0 ? `<b style="color:var(--primary)">(+${x.expand_data_disk_gb}G)</b>` : ''}</span>
+            <b>${x.data_disk_used_gb || 0}/${ddTot}G</b>
+          </div>
+          <div class="bar-track"><div class="bar-fill ${ddPct > 85 ? 'high' : (ddPct > 65 ? 'mid' : '')}" style="width:${ddPct}%"></div></div>
+          <div style="display:flex;gap:5px;margin-top:3px">
+            <button class="xs" onclick="openDiskModal('${esc(x.uuid)}','expand')">+ 扩容</button>
+            ${x.expand_data_disk_gb > 0 ? `<button class="xs" onclick="openDiskModal('${esc(x.uuid)}','shrink')">- 缩容</button>` : ''}
+          </div>
+        </div>
+      </td>
+
+      <!-- 5. 计费与定时关机 -->
+      <td>
+        <div style="font-weight:700;color:var(--orange-warm)">${x.payg_price ? yuan(x.payg_price) + '/时' : esc(chargeName)}</div>
+        <div class="muted">${esc(chargeName)}计费</div>
+        ${x.timed_shutdown_at
+          ? `<div style="font-size:11px;color:var(--amber);margin-top:2px;cursor:pointer" onclick="openOpsModal('${esc(x.uuid)}');showOpsTimedShutdown()" title="点击修改或取消">⏰ ${esc(x.timed_shutdown_at.slice(5,16))} 关机</div>`
+          : `<button class="xs ghost" style="padding-left:0;margin-top:2px" onclick="openOpsModal('${esc(x.uuid)}');showOpsTimedShutdown()">+ 定时关机</button>`}
+      </td>
+
+      <!-- 6. SSH 实例连接 & 快捷工具 -->
+      <td>
+        <div class="tool-cluster">
+          <div class="tool-row">
+            <button class="xs" ${!x.ssh_command ? 'disabled' : ''} onclick="copyText('${esc(x.ssh_command)}','SSH 登录指令')" title="${esc(x.ssh_command || '开机后生成')}">📋 复制SSH</button>
+            <button class="xs" ${!x.has_ssh_pwd ? 'disabled' : ''} onclick="copySshPassword('${esc(x.uuid)}')">🔑 密码</button>
+            <button class="xs primary" ${!isRun ? 'disabled' : ''} onclick="launchLocalSshTerminal('${esc(x.uuid)}')" title="自动复制密码并拉起本地 Windows Terminal / PowerShell 直连">🖥 本地终端</button>
+            <button class="xs success-outline" ${!isRun ? 'disabled' : ''} onclick="openSshTerm('${esc(x.uuid)}')" title="在应用内置窗口中快捷执行 nvidia-smi / df -h 等命令">⌨️ 内置终端</button>
+          </div>
+          <div class="tool-row">
+            <button class="xs" ${!(isRun && x.jupyter_url) ? 'disabled' : ''} onclick="window.open('${esc(x.jupyter_url)}','_blank')">JupyterLab</button>
+            <button class="xs" ${!(isRun && x.autopanel_url) ? 'disabled' : ''} onclick="window.open('${esc(x.autopanel_url)}','_blank')">AutoPanel</button>
+            ${(isRun && x.service_6006_url) ? `<button class="xs" onclick="window.open('${esc(x.service_6006_url)}','_blank')">6006服务</button>` : `<button class="xs" ${!isRun ? 'disabled' : ''} onclick="copySshTunnel('${esc(x.uuid)}')" title="复制本地 6006 端口 SSH 隧道转发命令">6006隧道</button>`}
+            <button class="xs" ${!isRun ? 'disabled' : ''} onclick="openMonitorModal('${esc(x.uuid)}')">📊 监控</button>
+          </div>
+        </div>
+      </td>
+
+      <!-- 7. 智能关机守护 -->
+      <td style="max-width:185px">
+        <div class="switch-wrap" onclick="toggleInstanceGuard('${esc(x.uuid)}', ${!guarded})">
+          <span class="switch ${guarded ? 'on' : ''}"></span>
+          <span style="font-size:12px;font-weight:600;color:${guarded ? 'var(--green)' : 'var(--muted)'}">${guarded ? '已开启' : '未开启'}</span>
+        </div>
+        <div class="muted" style="margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(wDesc)}">${esc(wDesc)}</div>
+      </td>
+
+      <!-- 8. 实例操作 -->
+      <td>
+        <div style="display:flex;flex-direction:column;gap:5px;min-width:128px">
+          <div style="display:flex;gap:4px;flex-wrap:wrap">
+            ${x.status === 'create_failed'
+              ? `<button class="xs primary" onclick="recreateInst('${esc(x.uuid)}')">重试创建</button>`
+              : isOff
+                ? `<button class="xs primary" onclick="powerInst('${esc(x.uuid)}', true)">开机</button>
+                   <button class="xs" onclick="powerInst('${esc(x.uuid)}', true, 'non_gpu')" title="无卡模式开机(¥0.10/时)：适合主机无空卡时进入拷贝数据或调代码">无卡开机</button>`
+                : `<button class="xs danger" ${!isRun ? 'disabled' : ''} onclick="powerInst('${esc(x.uuid)}', false)">关机</button>
+                   <button class="xs" ${!isRun ? 'disabled' : ''} onclick="restartInst('${esc(x.uuid)}')">重启</button>`}
+          </div>
+          <div style="display:flex;gap:4px">
+            <button class="xs" style="flex:1" onclick="openOpsModal('${esc(x.uuid)}')">⚙️ 更多运维 ▾</button>
+          </div>
+        </div>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+/* ==================== 抢卡任务列表 ==================== */
+function taskGpusList(t) {
+  if (Array.isArray(t.gpus) && t.gpus.length) return t.gpus;
+  if (!t.gpu || t.gpu === "any") return ["旧版默认卡型"];
+  return [t.gpu];
+}
+
+async function toggleTaskGuard(id, to) {
+  await post("/api/grab/guard", {id, guard: to});
+  await load();
+}
+async function stopTask(id) {
+  const ok = await ask(`确定停止抢卡任务 #${id} 吗？\n停止后随时可点击「继续抢卡」恢复监测。`, "停止抢卡任务");
+  if (!ok) return;
+  await post("/api/grab/stop", {id});
+  await load();
+}
+async function resumeTask(id) {
+  const d = await post("/api/grab/resume", {id});
+  if (d.code === "Success") {
+    toast(`任务 #${id} 已恢复抢卡监测！`);
+    startFastPoll();
+  } else toast(d.msg || "恢复失败", 6000);
+}
+async function delTask(id) {
+  const t = ((st && st.grab_tasks) || []).find(x => x.id === id);
+  if (t && t.needs_review) {
+    const ok = await ask(`任务 #${id} 处于「待核账」状态（上次下单请求超时或返回不明）。\n请先在「容器实例」确认是否已创建成功，确认无误后再删除该记录。继续删除？`, "核账任务删除确认");
+    if (!ok) return;
+  }
+  await post("/api/grab/del", {id});
+  await load();
+}
+async function clearStoppedTasks() {
+  const d = await post("/api/grab/clear_stopped", {});
+  toast(`已清理 ${d.cleared || 0} 条已停止任务`);
+  await load();
+}
+
+function renderTasks() {
+  if (!st) return;
+  const tasks = st.grab_tasks || [];
+  const waiting = tasks.filter(t => t.status === "waiting");
+
+  $("navTaskCnt").textContent = waiting.length ? `${waiting.length}抢` : String(tasks.length);
+  $("navTaskCnt").classList.toggle("pulse", waiting.length > 0);
+
+  const strip = $("activeTasksStrip");
+  if (waiting.length > 0) {
+    strip.style.display = "flex";
+    $("stripSummary").textContent = `后台自动抢卡运行中：${waiting.length} 个任务（15s/轮自动扫描 + 下单前全表复核）`;
+    $("stripList").innerHTML = waiting.slice(0, 4).map(t => {
+      const gs = taskGpusList(t);
+      const gtxt = gs[0] === "all" ? "不限卡型" : gs.join(" / ");
+      const rtxt = (t.regions || []).includes("all") ? "全部地区" : (t.regions || []).map(regionLabel).join("、");
+      const diskTag = t.expand_data_disk_gb > 0 ? `<span class="meta-tag blue">扩容+${t.expand_data_disk_gb}G</span>` : "";
+      return `<div class="strip-item">
+        <b>#${t.id}</b>
+        <span class="st-badge waiting">监测中</span>
+        <span><b>${esc(gtxt)}</b> × ${t.gpu_num} 卡</span>
+        ${diskTag}
+        <span class="muted">地区: ${esc(rtxt)}</span>
+        <span class="muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.last_msg || '')}</span>
+        <button class="xs danger" onclick="stopTask(${t.id})">停止</button>
+      </div>`;
+    }).join("");
+  } else {
+    strip.style.display = "none";
+  }
+
+  if (!tasks.length) {
+    $("taskRows").innerHTML = `<tr><td colspan="9"><div class="empty-state">
+      <h4>暂无抢卡任务</h4>
+      <p>在「算力市场 & 抢卡」中自选任意目标显卡型号与扩容数据盘大小，点击「⚡ 挂上自动抢卡任务」即可后台秒抢</p>
+    </div></td></tr>`;
+    return;
+  }
+
+  $("taskRows").innerHTML = tasks.map(t => {
+    let badge = `<span class="st-badge shutdown">${esc(t.status)}</span>`;
+    if (t.needs_review) badge = `<span class="st-badge warn">⚠️ 待人工核账</span>`;
+    else if (t.status === "waiting") badge = `<span class="st-badge waiting">⚡ 监测抢卡中</span>`;
+    else if (t.status === "success") badge = `<span class="st-badge running">🎉 已抢到</span>`;
+    else if (t.status === "stopped") badge = `<span class="st-badge shutdown">已停止</span>`;
+
+    const gs = taskGpusList(t);
+    const chips = gs[0] === "all"
+      ? `<span class="gpu-mini-chip">全部 NVIDIA 卡型</span>`
+      : gs.map((g, idx) => {
+          const hit = t.matched_gpu === g;
+          const prefix = (gs.length > 1 && t.prefer_order !== "price") ? `${idx + 1}. ` : "";
+          return `<span class="gpu-mini-chip ${hit ? 'hit' : ''}">${esc(prefix + g)}${hit ? ' ✓' : ''}</span>`;
+        }).join("");
+
+    const metaTags = [];
+    if (gs.length > 1) metaTags.push(t.prefer_order === "price" ? "低价优先" : "按序优先");
+    if (t.max_price) metaTags.push(`≤¥${Number(t.max_price).toFixed(2)}/时`);
+    if (t.machine_id) metaTags.push(`指定机:${t.machine_id}`);
+
+    const rtxt = (t.regions || []).includes("all") ? "全部地区" : (t.regions || []).map(regionLabel).join(", ");
+    const imgBadge = t.image_type === "private" ? "私有镜像" : (t.image_type === "cg" ? "社区镜像" : "基础镜像");
+    const guardOn = t.guard !== false;
+
+    return `<tr>
+      <td>
+        <b>#${t.id}</b>
+        ${t.instance_name ? `<div style="font-size:11.8px;color:var(--primary)">${esc(t.instance_name)}</div>` : ''}
+        <div class="muted">${esc(t.created || '')}</div>
+      </td>
+      <td>${badge}</td>
+      <td style="max-width:260px">
+        <div>${chips}</div>
+        ${metaTags.length ? `<div class="muted" style="margin-top:2px">${esc(metaTags.join(" · "))}</div>` : ''}
+      </td>
+      <td style="max-width:210px">
+        <div>${esc(rtxt)}</div>
+        <div class="muted" style="margin-top:2px">
+          50G免费${t.expand_data_disk_gb > 0 ? ` + <b>扩容${t.expand_data_disk_gb}G</b>` : ''}${t.mount_net_disk ? ' · 网盘' : ''}
+        </div>
+        <div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(t.image_label || t.base_image_uuid || '')}">[${imgBadge}] ${esc(t.image_label || t.private_image_uuid || t.reproduction_uuid || t.base_image_uuid || '-')}</div>
+      </td>
+      <td><b>${t.gpu_num} 卡</b></td>
+      <td>
+        <div class="switch-wrap" onclick="toggleTaskGuard(${t.id}, ${!guardOn})">
+          <span class="switch ${guardOn ? 'on' : ''}"></span>
+          <span class="muted">${guardOn ? '开启' : '关闭'}</span>
+        </div>
+      </td>
+      <td>
+        <b>${t.tries || 0} 次</b>
+        <div class="muted">${esc(t.last_try || '-')}</div>
+      </td>
+      <td style="max-width:270px">
+        <div style="font-size:12px;color:var(--text-sec)">${esc(t.last_msg || '')}</div>
+        ${t.result_alias ? `<div style="margin-top:2px"><b style="color:var(--orange-warm)">${esc(t.matched_region || '')} ${esc(t.result_alias)}</b> ${t.matched_gpu ? `· <b>${esc(t.matched_gpu)}</b>` : ''} <span class="muted">${esc((t.result_uuid || '').slice(0, 12))}</span></div>` : ''}
+      </td>
+      <td>
+        <div style="display:flex;gap:5px">
+          ${t.status === 'waiting' ? `<button class="xs danger" onclick="stopTask(${t.id})">停止</button>` : ''}
+          ${(t.status === 'stopped' && !t.needs_review) ? `<button class="xs primary" onclick="resumeTask(${t.id})">继续抢卡</button>` : ''}
+          <button class="xs" onclick="delTask(${t.id})">删除</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+/* ==================== 我的镜像 & 社区镜像管理页 ==================== */
+function switchImageMgmtSub(sub) {
+  ui.imgMgmtSub = sub;
+  $("tabBtnPrivImg").classList.toggle("active", sub === "private");
+  $("tabBtnCgImg").classList.toggle("active", sub === "cg");
+  $("privImgSection").style.display = sub === "private" ? "block" : "none";
+  $("cgImgSection").style.display = sub === "cg" ? "block" : "none";
+  $("cgMgmtSearchBox").style.display = sub === "cg" ? "inline-flex" : "none";
+  renderImagesTab();
+}
+
+async function refreshPrivateImagesNow() {
+  const d = await post("/api/image/private/list", {});
+  await load();
+  toast(d.code === "Success" ? "✓ 已同步私有镜像列表与存储额度" : ("同步失败: " + (d.msg || d.code)));
+}
+
+async function renamePrivateImg(id, oldName) {
+  const next = await promptBox("输入新的私有镜像名称：", "镜像名称", "重命名私有镜像", oldName || "");
+  if (!next || next === oldName) return;
+  const d = await post("/api/image/private/rename", {image_id: id, image_name: next});
+  if (d.code === "Success") { toast("✓ 镜像已重命名"); await load(); }
+  else toast("重命名失败: " + (d.msg || d.code));
+}
+
+async function deletePrivateImg(id, name) {
+  const ok = await ask(`确定要永久删除私有镜像「${name}」(#${id}) 吗？\n删除后不可恢复，但可释放镜像存储空间。`, "删除私有镜像");
+  if (!ok) return;
+  const d = await post("/api/image/private/delete", {image_id: id});
+  if (d.code === "Success") { toast("✓ 私有镜像已删除"); await load(); }
+  else toast("删除失败: " + (d.msg || d.code));
+}
+
+function useImageInMarket(imgType, val) {
+  switchTab("market");
+  setGrabImgType(imgType);
+  setTimeout(() => {
+    const sel = $("grabImg");
+    if (Array.from(sel.options).some(o => o.value === val)) sel.value = val;
+    toast("✓ 已将所选镜像带入「算力市场 & 抢卡」面板！");
+  }, 50);
+}
+
+async function searchCgMgmt() {
+  const q = $("cgMgmtInput").value.trim();
+  const d = await post("/api/image/cg/search", {query: q});
+  if (d.code === "Success" && Array.isArray(d.list)) {
+    ui.cgSearchResults = d.list;
+    renderImagesTab();
+    toast(`找到 ${d.list.length} 个社区镜像`);
+  } else toast("搜索失败: " + (d.msg || d.code));
+}
+
+function renderImagesTab() {
+  if (!st) return;
+  const privs = st.private_images || [];
+  const usg = st.private_image_usage || {};
+  $("navImgCnt").textContent = privs.length;
+  $("stPrivImgCnt").textContent = privs.length;
+  $("stImgCurGb").textContent = (usg.current_gb ?? 0) + " GB";
+  $("stImgFreeSub").textContent = `免费存储额度: ${usg.free_gb ?? '-'} GB`;
+  $("stImgPayGb").textContent = (usg.pay_gb ?? 0) + " GB";
+
+  if (!privs.length) {
+    $("privImgRows").innerHTML = `<tr><td colspan="7"><div class="empty-state">
+      <h4>暂无私有镜像</h4>
+      <p>在「容器实例」中将实例关机后，点击「⚙️ 更多运维 → 保存为我的私有镜像」即可在此管理并一键复用</p>
+    </div></td></tr>`;
+  } else {
+    $("privImgRows").innerHTML = privs.map(x => {
+      const ok = x.status === "created" || !x.status;
+      const badge = ok
+        ? `<span class="st-badge running">可用</span>`
+        : `<span class="st-badge waiting">${esc(x.status)}${x.process_rate ? ` ${Math.round(x.process_rate)}%` : ''}</span>`;
+      const dcs = Array.isArray(x.cached_data_centers) ? x.cached_data_centers.join(", ") : "";
+      const src = x.share_from_username ? `来自共享: ${x.share_from_username}` : (x.image_source || "自建保存");
+      return `<tr>
+        <td><b>${esc(x.name)}</b><div class="muted">${esc(x.image_uuid || '')}</div></td>
+        <td>${badge}</td>
+        <td><b>${x.size_gb ?? '-'} GB</b></td>
+        <td>${esc([x.framework, x.python_v ? `Python ${x.python_v}` : '', x.cuda_v ? `CUDA ${x.cuda_v}` : ''].filter(Boolean).join(' · ') || '-')}</td>
+        <td class="muted">${esc(src)}${dcs ? `<div>缓存: ${esc(dcs)}</div>` : ''}</td>
+        <td class="muted">${esc((x.created_at || '').replace('T', ' ').slice(0, 19))}</td>
+        <td>
+          <div style="display:flex;gap:5px">
+            <button class="xs primary" ${!ok ? 'disabled' : ''} onclick="useImageInMarket('private','${esc(x.image_uuid)}')">⚡ 去创建/抢卡</button>
+            <button class="xs" onclick="renamePrivateImg(${x.id || 0}, '${esc(x.name)}')">重命名</button>
+            <button class="xs danger" onclick="deletePrivateImg(${x.id || 0}, '${esc(x.name)}')">删除</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join("");
+  }
+
+  const cgs = ui.cgSearchResults.length ? ui.cgSearchResults : (st.cg_images || []);
+  if (!cgs.length) {
+    $("cgImgRows").innerHTML = `<tr><td colspan="5"><div class="empty-state"><h4>输入关键词搜索 CodeWithGPU 社区开源镜像</h4></div></td></tr>`;
+  } else {
+    $("cgImgRows").innerHTML = cgs.map(x => {
+      const val = `${x.reproduction_uuid}||${x.reproduction_id || 0}`;
+      return `<tr>
+        <td><b>${esc(x.describe || x.reproduction_uuid)}</b><div class="muted">${esc(x.reproduction_uuid)}</div></td>
+        <td>${esc(x.username || '-')}</td>
+        <td>${esc([x.framework, x.framework_v, x.cuda_v ? `CUDA ${x.cuda_v}` : ''].filter(Boolean).join(' '))}</td>
+        <td><b>${x.size_gb || '-'} GB</b><div class="muted">复现 ${x.reproduce_count ?? 0} 次</div></td>
+        <td><button class="xs primary" onclick="useImageInMarket('cg','${esc(val)}')">⚡ 选用此镜像</button></td>
+      </tr>`;
+    }).join("");
+  }
+}
+
+/* ==================== 开放 REST API 接口目录 & 在线调试台 ==================== */
+async function loadApiCatalog(showToast) {
+  try {
+    const r = await fetch("/api/endpoints");
+    apiCatalog = await r.json();
+    if (apiCatalog.base_url) $("apiBaseUrlBadge").textContent = apiCatalog.base_url;
+    renderApiCatalog();
+    if (showToast) toast(`✓ 已加载 ${apiCatalog.endpoints?.length || 0} 个本地开放 API 接口`);
+  } catch (e) {
+    if (showToast) toast("读取 API 目录失败: " + e);
+  }
+}
+
+const apiSampleBodies = {
+  "/api/scan": {specs: [], regions: [], charge_type: "payg", min_idle_gpu: 1, mount_net_disk: false},
+  "/api/grab/new": {gpus: ["RTX 3090"], regions: ["all"], gpu_num: 1, expand_data_disk_gb: 50, base_image_uuid: "base-image-xxx", guard: true},
+  "/api/instance/ssh_exec": {uuid: "替换为运行中实例uuid", cmd: "nvidia-smi && df -h", timeout_secs: 20},
+  "/api/instance/disk_preview": {uuid: "替换为实例uuid", opt_type: "expand", change_gb: 50},
+  "/api/autodl/call": {method: "GET", path: "/api/v1/wallet/balance"},
+};
+
+function renderApiCatalog() {
+  if (!apiCatalog || !Array.isArray(apiCatalog.endpoints)) return;
+  const q = ($("apiFilterInput")?.value || "").trim().toLowerCase();
+  const rows = apiCatalog.endpoints.filter(ep => !q || `${ep.method} ${ep.path} ${ep.desc}`.toLowerCase().includes(q));
+  $("apiCatalogRows").innerHTML = rows.map(ep => `
+    <tr>
+      <td><span class="st-badge ${ep.method === 'GET' ? 'running' : 'waiting'}">${esc(ep.method)}</span></td>
+      <td style="font-family:Consolas,monospace;font-weight:600">${esc(ep.path)}</td>
+      <td class="muted">${esc(ep.desc)}</td>
+      <td><button class="xs" onclick="fillApiDebugger('${esc(ep.method)}','${esc(ep.path)}')">填入</button></td>
+    </tr>`).join("");
+}
+
+function fillApiDebugger(method, path) {
+  $("dbgMethod").value = method;
+  $("dbgPath").value = path;
+  const sample = apiSampleBodies[path] || (method === "GET" ? {} : {});
+  $("dbgBody").value = method === "GET" ? "" : JSON.stringify(sample, null, 2);
+}
+
+async function runApiDebug() {
+  const method = $("dbgMethod").value;
+  const path = $("dbgPath").value.trim();
+  const out = $("dbgOut");
+  out.textContent = "正在请求 " + method + " " + path + " …";
+  try {
+    const opts = { method };
+    if (method !== "GET") {
+      opts.headers = {"Content-Type": "application/json"};
+      opts.body = $("dbgBody").value.trim() || "{}";
+    }
+    const r = await fetch(path, opts);
+    const j = await r.json();
+    out.textContent = JSON.stringify(j, null, 2);
+  } catch (e) {
+    out.textContent = "请求异常: " + e;
+  }
+}
+
+function copyCurlExample() {
+  const base = (apiCatalog && apiCatalog.base_url) || location.origin;
+  const m = $("dbgMethod").value;
+  const p = $("dbgPath").value.trim();
+  const b = $("dbgBody").value.trim();
+  const cmd = m === "GET"
+    ? `curl "${base}${p}"`
+    : `curl -X POST "${base}${p}" -H "Content-Type: application/json" -d '${b || "{}"}'`;
+  copyText(cmd, "cURL 调用示例");
+}
+
+/* ==================== 守护设置 & 日志 & 账号切换 ==================== */
+document.querySelectorAll("#logFilterTabs .series-tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    ui.logFilter = btn.dataset.lf;
+    document.querySelectorAll("#logFilterTabs .series-tab").forEach(b => b.classList.toggle("active", b === btn));
+    renderLogs();
+  });
+});
+
+function renderLogs() {
+  if (!st) return;
+  const evs = (st.events || []).filter(e => {
+    if (ui.logFilter === "all") return true;
+    if (ui.logFilter === "watch") return e.kind === "watch" || e.kind === "guard";
+    return e.kind === ui.logFilter;
+  });
+  $("logBox").innerHTML = evs.slice(0, 150).map(e =>
+    `<div class="log-row">
+      <span class="log-t">${esc(e.t)}</span>
+      <span class="log-k lk-${esc(e.kind)}">[${esc(e.kind)}]</span>
+      <span>${esc(e.text)}</span>
+    </div>`
+  ).join("") || `<div style="color:#64748b;padding:12px">暂无匹配的事件记录</div>`;
+}
+
+async function saveGuardSettings() {
+  const body = {
+    idle_minutes: Math.max(1, +$("cfgIdleMin").value || 15),
+    watch_interval: Math.max(30, +$("cfgInterval").value || 60),
+    busy_gpu_util: Math.max(1, +$("cfgGpuUtil").value || 10),
+    busy_gpu_mem: Math.max(100, +$("cfgGpuMem").value || 1000),
+  };
+  const d = await post("/api/settings", body);
+  if (d.code === "Success") {
+    toast("✓ 关机守护参数已保存并生效");
+    await load();
+  }
+}
+
+async function testNotify() {
+  await fetch("/api/test_notify");
+  toast("已拉起左下角 Win32 原生提醒弹窗（点弹窗右上角 × 关闭）");
+}
+
+$("acctBtn").addEventListener("click", () => {
+  const subs = (st && st.sub_users) || [];
+  $("acctList").innerHTML = subs.map(x =>
+    `<option value="${esc(x.sub_name)}">${esc(x.user_name || x.sub_name.split("@")[0])}</option>`
+  ).join("");
+  $("acctInput").value = (st && st.account) || "";
+  $("acctPw").value = "";
+  $("acctMsg").textContent = "";
+  $("acctMask").classList.add("show");
+});
+function closeAcct() { $("acctMask").classList.remove("show"); }
+
+async function submitLogin() {
+  const acct = $("acctInput").value.trim();
+  const pw = $("acctPw").value;
+  if (!acct || !pw) {
+    $("acctMsg").textContent = "请输入子账号名称与密码";
+    $("acctMsg").style.color = "var(--red)";
+    return;
+  }
+  $("acctGoBtn").disabled = true;
+  $("acctMsg").style.color = "var(--text-sec)";
+  $("acctMsg").textContent = "正在向 AutoDL 验证凭据…";
+  try {
+    const d = await post("/api/login", {account: acct, password: pw});
+    if (d.error) {
+      $("acctMsg").textContent = d.error;
+      $("acctMsg").style.color = "var(--red)";
+    } else {
+      $("acctMsg").textContent = "✓ 登录成功！正在同步实例、镜像与钱包…";
+      $("acctMsg").style.color = "var(--green)";
+      toast("已切换到子账号 " + acct.split("@")[0]);
+      setTimeout(closeAcct, 450);
+      await load();
+    }
+  } catch (e) {
+    $("acctMsg").textContent = "请求异常: " + e;
+    $("acctMsg").style.color = "var(--red)";
+  } finally {
+    $("acctGoBtn").disabled = false;
+  }
+}
+
+/* ==================== 顶栏与全局轮询刷新 ==================== */
+function renderTopAndMetrics() {
+  if (!st) return;
+  const sw = st.sub_wallet || {};
+  const id = st.identity || {};
+  const sub = (st.sub_users || []).find(x => x.sub_name === st.account);
+  $("subWallet").textContent = sw.assets != null ? yuan(sw.assets) : (sub ? yuan(sub.quota) : "-");
+  $("subWalletChip").title = `子账号 ${id.sub_name || st.account || '-'} 虚拟额度，累计消费 ${yuan(sw.total_consumption || 0)}`;
+  $("mainWallet").textContent = (st.wallet && st.wallet.assets != null) ? yuan(st.wallet.assets) : "-";
+
+  $("apiDot").className = "dot " + (st.api_ok ? "ok" : "err");
+  $("apiMsg").textContent = st.api_ok ? "API 正常" : ("API 异常" + (st.api_msg ? ": " + st.api_msg.slice(0, 22) : ""));
+  $("acctName").textContent = id.username || (st.account || "-").split("@")[0];
+
+  const mk = st.market || {};
+  const waitingCnt = (st.grab_tasks || []).filter(t => t.status === "waiting").length;
+  const pill = $("scanPill");
+  const dot = $("scanDot");
+  if (mk.scanning) {
+    pill.className = "scan-status-pill scanning";
+    dot.className = "dot orange";
+    $("scanStatusTxt").textContent = "正在扫描算力市场…";
+  } else if (waitingCnt > 0) {
+    pill.className = "scan-status-pill active";
+    dot.className = "dot pulse";
+    $("scanStatusTxt").textContent = `自动抢卡巡检中 (15s/轮 · ${waitingCnt} 任务)`;
+  } else {
+    pill.className = "scan-status-pill";
+    dot.className = "dot ok";
+    $("scanStatusTxt").textContent = "空闲省流待命 (0 后台流量)";
+  }
+
+  $("sysSweep").textContent = st.guard_last_sweep || "-";
+  if (metrics) {
+    const mb = metrics.working_set_bytes ? (metrics.working_set_bytes / (1024 * 1024)).toFixed(1) + " MB" : "-";
+    const totalBytes = (metrics.api_request_body_bytes || 0) + (metrics.api_response_body_bytes || 0);
+    const netTxt = totalBytes > 1024 * 1024
+      ? (totalBytes / (1024 * 1024)).toFixed(2) + " MB"
+      : (totalBytes / 1024).toFixed(1) + " KB";
+    $("sysMem").textContent = mb;
+    $("sysNet").textContent = netTxt;
+  }
+
+  if (!cfgLoadedOnce && st.settings) {
+    cfgLoadedOnce = true;
+    $("cfgIdleMin").value = st.settings.idle_minutes ?? 15;
+    $("cfgInterval").value = st.settings.watch_interval ?? 60;
+    $("cfgGpuUtil").value = st.settings.busy_gpu_util ?? 10;
+    $("cfgGpuMem").value = st.settings.busy_gpu_mem ?? 1000;
+    if (!st.account) {
+      $("acctMsg").style.color = "var(--primary)";
+      $("acctMsg").textContent = "欢迎使用！首次启动请输入您的 AutoDL 子账号与密码，验证后自动保存到本地 config.json。";
+      $("acctMask").classList.add("show");
+    }
+  }
+}
+
+async function load() {
+  try {
+    const [sResp, mResp] = await Promise.all([
+      fetch("/api/state"),
+      fetch("/api/metrics").catch(() => null)
+    ]);
+    st = await sResp.json();
+    if (mResp && mResp.ok) metrics = await mResp.json();
+    renderTopAndMetrics();
+    renderRegions();
+    renderGpuSelector();
+    fillGrabImages();
+    renderMarketList();
+    renderInstances();
+    renderTasks();
+    renderImagesTab();
+    renderLogs();
+  } catch (e) {
+    $("apiDot").className = "dot err";
+    $("apiMsg").textContent = "本地服务连接中…";
+  }
+}
+
+syncNumPills();
+load();
+loadApiCatalog(false);
+setInterval(load, 12000);
+</script>
+</body>
+</html>
